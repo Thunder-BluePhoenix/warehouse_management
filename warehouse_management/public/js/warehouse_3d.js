@@ -3353,8 +3353,10 @@ const View2D = defineComponent({
     const hits = computed(()=> store.searchQuery ? new Set(filteredSlots().map(s=>s.wh)) : null);
 
     const slotsUnder = (n)=> n.type==='Floor' ? (lay.value.src.slots[n.id]||[]) : (lay.value.kids[n.id]||[]).flatMap(slotsUnder);
+    // "x% full" and "Avg fill": the average fill of every level with a capacity, empty ones at 0. Not slotFill, which is
+    // the bay tile's colour rule (the fullest level of a rack, a 70-89 band for a part-used stack) and overstates it.
     function stats(slots){
-      const known = slots.map(slotFill).filter(p=>p!=null);
+      const known = slots.flatMap(s=>s.levels.map(lvFill)).filter(p=>p!=null);
       return {bays:slots.length, used:slots.filter(hasStock).length,
         fill: known.length ? Math.round(known.reduce((a,b)=>a+b,0)/known.length) : null,
         hit: !hits.value || slots.some(s=>hits.value.has(s.wh))};
