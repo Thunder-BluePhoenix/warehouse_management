@@ -117,6 +117,17 @@
   "enable_tool_store",
   "loan_warehouse",
   "loan_days",
+  "connected_section",
+  "enable_offline_scan",
+  "enable_channels",
+  "column_break_connected",
+  "enable_whatsapp",
+  "whatsapp_people",
+  "whatsapp_phone_id",
+  "whatsapp_token",
+  "whatsapp_app_secret",
+  "whatsapp_verify_token",
+  "whatsapp_api_version",
   "reports_section",
   "enable_space_cost",
   "rent_per_area",
@@ -927,6 +938,78 @@
    "depends_on": "enable_tool_store"
   },
   {
+   "fieldname": "connected_section",
+   "fieldtype": "Section Break",
+   "label": "Connected"
+  },
+  {
+   "fieldname": "enable_offline_scan",
+   "fieldtype": "Check",
+   "label": "Enable Offline Scanning",
+   "default": "0",
+   "description": "WMS Scan keeps put-aways, tote moves and counts while there is no network, and sends them afterwards."
+  },
+  {
+   "fieldname": "enable_channels",
+   "fieldtype": "Check",
+   "label": "Enable Sales Channels",
+   "default": "0",
+   "description": "Orders from Shopify and others become Sales Orders, and the shop is told the free stock. Set each one up as a Sales Channel."
+  },
+  {
+   "fieldname": "column_break_connected",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_whatsapp",
+   "fieldtype": "Check",
+   "label": "Enable Ask on WhatsApp",
+   "default": "0",
+   "depends_on": "is_default",
+   "description": "“Where is item X?” is answered with quantity and location. Needs your own WhatsApp Business account."
+  },
+  {
+   "fieldname": "whatsapp_people",
+   "fieldtype": "Table",
+   "label": "Who May Ask",
+   "options": "WMS WhatsApp User",
+   "depends_on": "eval:doc.is_default && doc.enable_whatsapp"
+  },
+  {
+   "fieldname": "whatsapp_phone_id",
+   "fieldtype": "Data",
+   "label": "Phone Number ID",
+   "depends_on": "eval:doc.is_default && doc.enable_whatsapp",
+   "description": "From the WhatsApp page of your app at Meta."
+  },
+  {
+   "fieldname": "whatsapp_token",
+   "fieldtype": "Password",
+   "label": "Access Token",
+   "depends_on": "eval:doc.is_default && doc.enable_whatsapp"
+  },
+  {
+   "fieldname": "whatsapp_app_secret",
+   "fieldtype": "Password",
+   "label": "App Secret",
+   "depends_on": "eval:doc.is_default && doc.enable_whatsapp",
+   "description": "Messages without the right signature are refused."
+  },
+  {
+   "fieldname": "whatsapp_verify_token",
+   "fieldtype": "Password",
+   "label": "Verify Token",
+   "depends_on": "eval:doc.is_default && doc.enable_whatsapp",
+   "description": "Make one up, and enter the same one at Meta. The webhook address is /api/method/warehouse_management.api.whatsapp.webhook"
+  },
+  {
+   "fieldname": "whatsapp_api_version",
+   "fieldtype": "Data",
+   "label": "Graph API Version",
+   "default": "v27.0",
+   "depends_on": "eval:doc.is_default && doc.enable_whatsapp"
+  },
+  {
    "fieldname": "reports_section",
    "fieldtype": "Section Break",
    "label": "Reports for the Owner"
@@ -1302,7 +1385,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-25 13:00:00.000000",
+ "modified": "2026-12-25 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",

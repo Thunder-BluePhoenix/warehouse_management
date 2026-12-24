@@ -184,7 +184,10 @@ after_install = (
 # ---------------
 
 scheduler_events = {
-	"cron": {"* * * * *": ["warehouse_management.holds.expire_holds"]},
+	"cron": {
+		"* * * * *": ["warehouse_management.holds.expire_holds"],
+		"*/10 * * * *": ["warehouse_management.api.channels.push_all"],
+	},
 	"monthly_long": ["warehouse_management.api.insights.email_health"],
 }
 

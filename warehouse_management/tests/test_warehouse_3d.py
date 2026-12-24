@@ -5,9 +5,11 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from warehouse_management.api import (
+	channels,
 	clients,
 	counts,
 	move,
+	offline,
 	practice,
 	problems,
 	production,
@@ -45,6 +47,9 @@ WRITE_ENDPOINTS = [
 	clients.make_invoice,
 	clients.get_client_window,
 	tools.lend,
+	offline.sync,
+	channels.webhook,
+	channels.retry,
 	tools.take_back,
 	tasks.drop,
 	production.issue,
