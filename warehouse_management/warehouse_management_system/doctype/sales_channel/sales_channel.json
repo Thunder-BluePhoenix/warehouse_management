@@ -98,7 +98,7 @@
    "label": "Orders Are Made By",
    "options": "User",
    "reqd": 1,
-   "description": "This user's permissions apply."
+   "description": "This user's permissions apply. Only a System Manager may choose somebody else."
   },
   {
    "fieldname": "submit_orders",
@@ -201,7 +201,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-25 14:00:00.000000",
+ "modified": "2026-12-25 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "Sales Channel",

@@ -973,7 +973,8 @@
    "fieldtype": "Table",
    "label": "Who May Ask",
    "options": "WMS WhatsApp User",
-   "depends_on": "eval:doc.is_default && doc.enable_whatsapp"
+   "depends_on": "eval:doc.is_default && doc.enable_whatsapp",
+   "description": "Each number gets answers with the permissions of its user. Only a System Manager may change this and the keys."
   },
   {
    "fieldname": "whatsapp_phone_id",
@@ -1385,7 +1386,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-25 14:00:00.000000",
+ "modified": "2026-12-25 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",

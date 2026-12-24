@@ -64,6 +64,7 @@ def ensure_default():
 
 class WMSSettings(Document):
 	def validate(self):
+		self._guard_whatsapp()
 		for doctype, field in (("Warehouse", "warehouse_fields"), ("Serial No", "serial_no_fields")):
 			meta = frappe.get_meta(doctype)
 			unknown = [f for f in fieldnames(self.get(field)) if not meta.has_field(f)]
@@ -76,6 +77,24 @@ class WMSSettings(Document):
 			"WMS Settings", {"is_default": 1, "name": ["!=", self.name]}
 		):
 			self.is_default = 1  # the first one, or the default being switched off with no other
+
+	def _guard_whatsapp(self):
+		"""A number is answered with the rights of the user next to it, so nobody may give themselves another's."""
+		if "System Manager" in frappe.get_roles():
+			return
+		before = self.get_doc_before_save() or frappe.new_doc("WMS Settings")
+
+		def people(doc):
+			return sorted((p.phone or "", p.user or "") for p in doc.whatsapp_people or [])
+
+		keys = ("phone_id", "token", "app_secret", "verify_token", "api_version")
+		if people(self) != people(before) or any(
+			(self.get(f"whatsapp_{k}") or "") != (before.get(f"whatsapp_{k}") or "") for k in keys
+		):
+			frappe.throw(
+				_("Only a System Manager may change who may ask on WhatsApp, and its keys."),
+				frappe.PermissionError,
+			)
 
 	def on_update(self):
 		if self.is_default:

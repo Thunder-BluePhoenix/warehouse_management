@@ -258,6 +258,8 @@ def new_link(customer: str, company: str, warehouse: str | None = None, days: in
 	return {"name": link.name, "url": frappe.utils.get_url(f"/client-stock#{key}")}
 
 
+# Clients have no login: the random key in their link is checked first, and only their own stock is returned.
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 @rate_limit(limit=30, seconds=60)
 def get_client_window(key: str):
