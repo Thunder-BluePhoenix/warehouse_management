@@ -9,6 +9,7 @@
   "title",
   "floor",
   "column_break_1",
+  "aisle_today",
   "aisle",
   "company",
   "result_section",
@@ -50,9 +51,16 @@
    "fieldtype": "Column Break"
   },
   {
+   "fieldname": "aisle_today",
+   "fieldtype": "Float",
+   "label": "Aisle Width Today (m)",
+   "default": "3",
+   "non_negative": 1
+  },
+  {
    "fieldname": "aisle",
    "fieldtype": "Float",
-   "label": "Aisle Width (m)",
+   "label": "Aisle Width in the Trial (m)",
    "default": "3",
    "non_negative": 1
   },
@@ -87,7 +95,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-25 12:00:00.000000",
+ "modified": "2026-12-25 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "Layout Trial",

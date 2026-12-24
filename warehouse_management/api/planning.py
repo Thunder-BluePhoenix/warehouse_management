@@ -242,7 +242,9 @@ def slotting(filters, most=50):
 		for other in near_first:
 			if far[other] >= far[lv]:
 				break
-			if other in taken or busy[other] * 2 > n:  # it has to be clearly slower to be worth the work
+			if (
+				other in taken or item_code in on.get(other, {}) or busy[other] * 2 > n
+			):  # it has to be clearly slower to be worth the work
 				continue
 			empty = shelves.empty(other)
 			if empty and not shelves.fits(other, item, mine.qty):

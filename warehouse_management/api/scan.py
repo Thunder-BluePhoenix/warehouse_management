@@ -82,10 +82,16 @@ def resolve(code: str):
 			**_item_info(serial.item_code),
 		}
 
-	batch = frappe.db.get_value("Batch", code, ["name", "item"], as_dict=True)
+	batch = frappe.db.get_value("Batch", code, ["name", "item", "expiry_date"], as_dict=True)
 	if batch:
 		frappe.has_permission("Batch", "read", batch.name, throw=True)
-		return {"kind": "batch", "code": batch.name, "batch_no": batch.name, **_item_info(batch.item)}
+		return {
+			"kind": "batch",
+			"code": batch.name,
+			"batch_no": batch.name,
+			"expiry_date": batch.expiry_date,
+			**_item_info(batch.item),
+		}
 
 	item_code = frappe.db.get_value("Item Barcode", {"barcode": code}, "parent")
 	if not item_code and frappe.db.exists("Item", code):

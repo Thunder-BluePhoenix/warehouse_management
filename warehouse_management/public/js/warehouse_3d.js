@@ -377,6 +377,7 @@ button.wt-own{cursor:pointer}button.wt-own:hover{border-color:var(--wt-accent)}
 .wt-map-edit-btn{background:rgba(245,158,11,.16)!important;color:#fbbf24!important;border:1px solid rgba(245,158,11,.45)!important;border-radius:6px;height:26px;padding:0 10px}
 .wt-t-empty{padding:14px 10px;font-size:11px;color:var(--wt-text3)}  /* only the list scrolls; the buttons below stay put */
 .wt-sb-foot{margin-top:auto;flex-shrink:0;padding:8px 10px;border-top:1px solid rgba(255,255,255,.06);background:var(--wt-sb)}
+.wt-sb-tools{max-height:40%;overflow-y:auto;overscroll-behavior:contain}  /* the warehouses stay in sight however many features are on */
 a.wt-sb-btn{text-decoration:none;box-sizing:border-box}.wt-sb-btn+.wt-sb-btn{margin-top:6px}
 .wt-sb-btn{width:100%;height:28px;border-radius:6px;border:1px solid rgba(59,130,246,.4);background:rgba(59,130,246,.1);color:#60a5fa;font-size:10px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px;line-height:1}
 .wt-sb-btn:hover{background:rgba(59,130,246,.2)}
@@ -3017,7 +3018,7 @@ const Sidebar = defineComponent({
           <TreeNode v-for="r in store.treeRoots" :key="r.id" :node="r" :depth="0"/>
           <div v-if="!store.treeRoots.length" class="wt-t-empty">No warehouses to show</div>
         </div>
-        <div class="wt-sb-foot" v-if="health || has.problems || has.owners || has.wall || has.spots || has.bookings || has.tidy || has.bank || (has.panels||[]).length || has.trial || (has.reports||[]).length">
+        <div class="wt-sb-foot wt-sb-tools" v-if="health || has.problems || has.owners || has.wall || has.spots || has.bookings || has.tidy || has.bank || (has.panels||[]).length || has.trial || (has.reports||[]).length">
           <a v-if="health" class="wt-sb-btn" :href="health">✚ Health Check</a>
           <button v-if="has.problems" class="wt-sb-btn" @click="actions.openList('problems')">⚠ Open problems{{store.problems.length?' ('+store.problems.length+')':''}}</button>
           <button v-if="has.owners" class="wt-sb-btn" @click="actions.openList('owners')">👤 Zone owners</button>

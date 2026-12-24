@@ -7,6 +7,7 @@ frappe.ui.form.on("Layout Trial", {
 	},
 	refresh: (frm) => frm.trigger("draw"),
 	aisle: (frm) => frm.trigger("draw"),
+	aisle_today: (frm) => frm.trigger("draw"),
 	draw: frappe.utils.debounce(async (frm) => {
 		const $at = frm.get_field("result").$wrapper;
 		if (frm.is_new())

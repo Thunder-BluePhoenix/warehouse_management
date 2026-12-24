@@ -17,6 +17,7 @@ class TestPlanning(test_insights.TestInsights):
 					for f in ("space_cost", "space_rent", "forecast", "slotting", "scorecard", "bank_report")
 				},
 				"rent_per_area": 200,
+				"rent_out_per_area": 0,  # then it is the same as the rent paid
 				"route_start": f"A101 - {demo.ABBR}",
 				"health_more_checks": 1,
 				"nearly_empty_percent": 30,
@@ -65,6 +66,7 @@ class TestPlanning(test_insights.TestInsights):
 		# not the bearings, although busier: 130 of them fit on no other level
 		self.assertEqual((first.item_code, first.warehouse), (demo.PREFIX + "FILTER", f"A102 - {demo.ABBR}"))
 		self.assertTrue(all(r.target_metres < r.metres and r.saved > 0 for r in rows))
+		self.assertFalse([r for r in rows if r.item_code in r.how])  # never a swap with itself
 		used = [r.warehouse for r in rows] + [r.target for r in rows]
 		self.assertEqual(len(used), len(set(used)))  # no level is asked to do two things
 

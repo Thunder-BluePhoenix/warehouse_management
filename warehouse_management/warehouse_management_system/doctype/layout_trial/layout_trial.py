@@ -40,7 +40,7 @@ class LayoutTrial(Document):
 		"""{today, trial}: bays, levels, floor space, weight, and capacity per unit."""
 		self.check_permission("read")
 		self._may_use()
-		return {"today": _sum(_racks_of(self.floor), self.aisle), "trial": _sum(self.racks, self.aisle)}
+		return {"today": _sum(_racks_of(self.floor), self.aisle_today), "trial": _sum(self.racks, self.aisle)}
 
 
 def _racks_of(floor):

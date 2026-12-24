@@ -10,7 +10,7 @@ import frappe
 from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
 
-from warehouse_management.api import channels, offline, whatsapp
+from warehouse_management.api import channels, offline, scan, whatsapp
 from warehouse_management.tests import test_history, test_wave
 from warehouse_management.tests.test_wm_features import WMTestCase
 
@@ -92,6 +92,13 @@ class TestConnected(WMTestCase):
 		self.switch(0, "enable_offline_scan")
 		self.assertFalse(offline.sync([job("d", 1)])["d" * 16]["done"])
 		self.assertRaises(frappe.PermissionError, offline.get_pack)
+
+	def test_a_scanned_batch_names_its_expiry(self):
+		if not frappe.db.get_single_value("Stock Settings", "enable_serial_and_batch_no_for_item"):
+			self.skipTest("batches are off on this site")
+		milk = self.item("_CO Milk", has_batch_no=1, has_expiry_date=1)
+		frappe.get_doc(doctype="Batch", item=milk, batch_id="_CO-B1", expiry_date="2030-01-31").insert()
+		self.assertEqual(str(scan.resolve("_CO-B1")["expiry_date"]), "2030-01-31")
 
 	# ── WhatsApp ─────────────────────────────────────────
 

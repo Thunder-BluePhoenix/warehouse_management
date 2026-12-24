@@ -81,6 +81,10 @@ class TestTrucks(WMTestCase):
 		both = trial.compare()
 		self.assertEqual((both["today"]["capacity"], both["trial"]["capacity"]), ({"Nos": 120}, {"Nos": 800}))
 		self.assertAlmostEqual(both["trial"]["area"], 4 * 1.5 * (1.2 + 3))
+		trial.aisle = 2
+		both = trial.compare()
+		self.assertAlmostEqual(both["trial"]["area"], 4 * 1.5 * (1.2 + 2))
+		self.assertAlmostEqual(both["today"]["area"], 1.5 * (1.2 + 3))
 		self.switch("Accounts User", "trial_role")
 		frappe.set_user(self.user("tr-manager@example.com", "Stock Manager"))
 		again = frappe.get_doc(doctype="Layout Trial", title="No", floor=floor.name)

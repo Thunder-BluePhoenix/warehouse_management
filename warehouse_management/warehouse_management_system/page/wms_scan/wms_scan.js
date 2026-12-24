@@ -307,6 +307,7 @@ class WmsScan {
 
 	render_offline(esc) {
 		const $box = this.$body.find(".wms-offline").empty();
+		this.$body.find(".wms-practice").toggle(!this.offline); // it needs a network
 		if (!this.on || (!this.on.offline && !this.jobs().length)) return;
 		const jobs = this.jobs();
 		const wait = jobs.filter((j) => !j.error).length;
@@ -419,6 +420,7 @@ class WmsScan {
 			see: "enable_scan_to_see",
 			problem: "enable_problem_pins",
 			offline: "enable_offline_scan",
+			expiry: "enable_expiry_view", // said with every batch
 			tasks: "enable_task_queue",
 			tools: "enable_tool_store",
 			production: "enable_production_issue",
@@ -750,6 +752,21 @@ class WmsScan {
 		this.focus();
 	}
 
+	say_expiry({ batch_no, expiry_date }) {
+		if (!expiry_date || !this.on || !this.on.expiry) return;
+		const gone = expiry_date < frappe.datetime.get_today();
+		const on = frappe.datetime.str_to_user(expiry_date);
+		frappe.show_alert(
+			{
+				message: gone
+					? __("Batch {0} expired on {1}", [batch_no, on])
+					: __("Batch {0} expires on {1}", [batch_no, on]),
+				indicator: gone ? "red" : "blue",
+			},
+			7
+		);
+	}
+
 	async scan(raw) {
 		const code = (raw || "").trim();
 		this.code.$input.val("");
@@ -773,6 +790,7 @@ class WmsScan {
 					? await frappe.call({ method: PRACTICE_API + "resolve", args: { code } })
 					: await this.call("resolve", { code });
 				this.failed = false;
+				this.say_expiry(r.message);
 				await this["on_" + this.mode](r.message);
 				this.render();
 				if (this.failed) break;

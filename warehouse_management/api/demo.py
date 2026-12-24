@@ -185,6 +185,8 @@ def _layout(company):
 	hall = make("Rack Hall", "Floor", building.name)
 	plan = _location_plan("A-C", 3, 5, "{bay}{tier}{row:02d}", "{bay}-{row:02d}")
 	_create_locations(hall.name, company, plan, "Nos", 100)
+	settings.update({"rent_per_area": 400, "rent_out_per_area": 600, "route_start": _level("A-01")})
+	settings.save()  # what the owner reports count with
 	heavy = frappe.get_doc("Warehouse", _level("B101"))
 	heavy.update({"wt_max_weight_kg": 500, "wt_weight_limit_action": "Warn"})
 	heavy.save()
