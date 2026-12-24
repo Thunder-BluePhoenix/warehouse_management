@@ -396,6 +396,49 @@ def save_positions(positions: str | list):
 	return {"saved": saved}
 
 
+def stock_by_uom(level_of):
+	"""{level: {uom: {qty, reserved}}} for `level_of` ({warehouse holding stock: the level it counts at})."""
+	stock = {}
+	for r in frappe.db.sql(
+		"""
+		SELECT b.warehouse, i.stock_uom AS uom, SUM(b.actual_qty) AS qty, SUM(b.reserved_qty) AS reserved
+		FROM `tabBin` b
+		INNER JOIN `tabItem` i ON i.name = b.item_code
+		WHERE b.warehouse IN %(levels)s AND b.actual_qty != 0
+		GROUP BY b.warehouse, i.stock_uom
+	""",
+		{"levels": tuple(level_of) or ("",)},
+		as_dict=True,
+	):
+		per_uom = stock.setdefault(level_of[r.warehouse], {}).setdefault(r.uom, {"qty": 0.0, "reserved": 0.0})
+		per_uom["qty"] += _flt(r.qty)
+		per_uom["reserved"] += _flt(r.reserved)
+	return stock
+
+
+def weights(level_of):
+	"""{level: {kg, partial}}: the known weight on each level; partial when some stock has no weight set."""
+	kg = {}
+	for r in frappe.db.sql(
+		"""
+		SELECT b.warehouse, i.stock_uom, i.weight_per_unit, i.weight_uom, SUM(b.actual_qty) AS qty
+		FROM `tabBin` b
+		INNER JOIN `tabItem` i ON i.name = b.item_code
+		WHERE b.warehouse IN %(levels)s AND b.actual_qty != 0
+		GROUP BY b.warehouse, i.stock_uom, i.weight_per_unit, i.weight_uom
+	""",
+		{"levels": tuple(level_of) or ("",)},
+		as_dict=True,
+	):
+		w = kg.setdefault(level_of[r.warehouse], {"kg": 0.0, "partial": False})
+		factor = kg_per_unit(r.stock_uom, r.weight_per_unit, r.weight_uom)
+		if factor is None:
+			w["partial"] = True  # some stock has no known weight
+		else:
+			w["kg"] += _flt(r.qty) * factor
+	return kg
+
+
 def _levels_by_slot(slot_names, allowed):
 	"""{slot: [level, ...]} for every level under the given slots, each with per-UOM fill, weight,
 	bay type, its totes and its top 20 items (tote contents count at the tote's level).
@@ -423,21 +466,8 @@ def _levels_by_slot(slot_names, allowed):
 	level_of = {lv.wh: lv.wh for lv in levels} | {t: loc for t, (loc, _id) in totes.items()}
 	names = {"levels": tuple(level_of)}
 
-	stock, caps, items, kg, item_count, count_by_wh = {}, {}, {}, {}, {}, {}
-	for r in frappe.db.sql(
-		"""
-		SELECT b.warehouse, i.stock_uom AS uom, SUM(b.actual_qty) AS qty, SUM(b.reserved_qty) AS reserved
-		FROM `tabBin` b
-		INNER JOIN `tabItem` i ON i.name = b.item_code
-		WHERE b.warehouse IN %(levels)s AND b.actual_qty != 0
-		GROUP BY b.warehouse, i.stock_uom
-	""",
-		names,
-		as_dict=True,
-	):
-		per_uom = stock.setdefault(level_of[r.warehouse], {}).setdefault(r.uom, {"qty": 0.0, "reserved": 0.0})
-		per_uom["qty"] += _flt(r.qty)
-		per_uom["reserved"] += _flt(r.reserved)
+	stock, kg = stock_by_uom(level_of), weights(level_of)
+	caps, items, item_count, count_by_wh = {}, {}, {}, {}
 	for r in frappe.db.sql(
 		"""
 		SELECT parent, uom, capacity FROM `tabWarehouse UOM Capacity`
@@ -448,23 +478,6 @@ def _levels_by_slot(slot_names, allowed):
 		as_dict=True,
 	):
 		caps.setdefault(r.parent, {})[r.uom] = _flt(r.capacity)
-	for r in frappe.db.sql(
-		"""
-		SELECT b.warehouse, i.stock_uom, i.weight_per_unit, i.weight_uom, SUM(b.actual_qty) AS qty
-		FROM `tabBin` b
-		INNER JOIN `tabItem` i ON i.name = b.item_code
-		WHERE b.warehouse IN %(levels)s AND b.actual_qty != 0
-		GROUP BY b.warehouse, i.stock_uom, i.weight_per_unit, i.weight_uom
-	""",
-		names,
-		as_dict=True,
-	):
-		w = kg.setdefault(level_of[r.warehouse], {"kg": 0.0, "partial": False})
-		factor = kg_per_unit(r.stock_uom, r.weight_per_unit, r.weight_uom)
-		if factor is None:
-			w["partial"] = True  # some stock has no known weight
-		else:
-			w["kg"] += _flt(r.qty) * factor
 	for r in frappe.db.sql(
 		"""
 		SELECT warehouse, c, n, u, g, a, r, rate, stock_value, total FROM (
@@ -654,16 +667,31 @@ def check_app_permission():
 @frappe.whitelist()
 def get_user_access():
 	"""Returns the current user's access level for the frontend to adapt UI."""
+	from warehouse_management.api.move import can_move
+
 	return {
 		"can_view": can_view(),
 		"can_edit": can_edit(),
-		"setup_complete": bool(frappe.db.exists("Warehouse", {"wt_warehouse_type": ["is", "set"]})),
+		"can_move": can_move(),
 		# every WMS Settings by name; each group, slot and warehouse row says which one it follows ("ws")
 		"profiles": {
-			s.name: {"labels": _labels(s), "bay_fill": s.bay_fill or "Fullest Level"}
-			for s in frappe.get_all("WMS Settings", fields=["*"])
+			name: _profile(frappe.get_cached_doc("WMS Settings", name))
+			for name in frappe.get_all("WMS Settings", pluck="name")
 		},
 		"default": settings_for().name,
+	}
+
+
+def _profile(settings):
+	from warehouse_management.api.insights import views_for
+
+	return {
+		"labels": _labels(settings),
+		"bay_fill": settings.bay_fill or "Fullest Level",
+		"views": views_for(settings),  # Colour by: only what is enabled and this user may see
+		"view_default": settings.get("color_by_default") or "Fill",
+		"health": cint(settings.get("enable_health_check")),
+		"moves": cint(settings.get("enable_map_moves")),
 	}
 
 
@@ -1011,6 +1039,14 @@ def _location_plan(bays, tiers, rows, level_pattern, slot_pattern):
 					frappe.bold(pattern)
 				)
 			)
+	if tiers < 1 or rows < 1:
+		frappe.throw(_("Tiers and rows must be at least 1."))
+	bays = _expand_bays(bays)
+	if not bays:
+		frappe.throw(_("Give at least one bay, e.g. A-D."))
+	total = len(bays) * rows * tiers
+	if total > 10000:
+		frappe.throw(_("{0} levels is too many for one run; generate the layout in parts.").format(total))
 	return [
 		(
 			bay_index,
@@ -1018,7 +1054,7 @@ def _location_plan(bays, tiers, rows, level_pattern, slot_pattern):
 			slot_pattern.format(bay=bay, row=row, tier=0),
 			[level_pattern.format(bay=bay, tier=tier, row=row) for tier in range(1, tiers + 1)],
 		)
-		for bay_index, bay in enumerate(_expand_bays(bays))
+		for bay_index, bay in enumerate(bays)
 		for row in range(1, rows + 1)
 	]
 
@@ -1043,15 +1079,9 @@ def generate_locations(
 	floor.check_permission("read")
 	if floor.get("wt_warehouse_type") not in ("Floor", "Zone") or not floor.is_group:
 		frappe.throw(_("Generate locations under a Floor or Zone."))
-	tiers, rows = cint(tiers), cint(rows)
-	if tiers < 1 or rows < 1:
-		frappe.throw(_("Tiers and rows must be at least 1."))
-	plan = _location_plan(bays, tiers, rows, level_pattern, slot_pattern)
-	if not plan:
-		frappe.throw(_("Give at least one bay, e.g. A-D."))
+	tiers = cint(tiers)
+	plan = _location_plan(bays, tiers, cint(rows), level_pattern, slot_pattern)
 	total = len(plan) * tiers
-	if total > 10000:
-		frappe.throw(_("{0} levels is too many for one run; generate the layout in parts.").format(total))
 
 	existing = set(
 		frappe.get_all(
@@ -1066,9 +1096,15 @@ def generate_locations(
 			"new_levels": new_levels,
 			"sample": plan[0][3][:3] + plan[-1][3][-1:],
 		}
-	args = dict(parent=floor.name, company=floor.company, plan=plan, uom=uom, capacity=_flt(capacity))
+	return _build_locations(floor.name, floor.company, plan, new_levels, uom, capacity)
+
+
+def _build_locations(parent, company, plan, new_levels, uom=None, capacity=0):
+	"""Create the planned locations, in the background when there are many."""
+	args = dict(parent=parent, company=company, plan=plan, uom=uom, capacity=_flt(capacity))
 	if new_levels > GENERATE_NOW_LIMIT:
-		frappe.enqueue(_create_locations, queue="long", timeout=3600, **args)
+		# after commit: the parent may be new in this very request
+		frappe.enqueue(_create_locations, queue="long", timeout=3600, enqueue_after_commit=True, **args)
 		return {"queued": True, "new_levels": new_levels}
 	return _create_locations(**args)
 

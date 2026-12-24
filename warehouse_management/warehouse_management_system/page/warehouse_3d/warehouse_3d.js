@@ -1,4 +1,14 @@
 /* Warehouse 3D — Frappe Page */
+// another page can open the map at a level: /app/warehouse-3d?floor=..&slot=..&level=..
+function open_asked_level() {
+	const { floor, slot, level } = frappe.route_options || {};
+	if (!floor || !slot || !level || !window.WarehouseTheatre3D) return;
+	frappe.route_options = null;
+	window.WarehouseTheatre3D.goTo({ floor, slot, warehouse: level });
+}
+
+frappe.pages["warehouse-3d"].on_page_show = open_asked_level;
+
 frappe.pages["warehouse-3d"].on_page_load = function (wrapper) {
 	frappe.ui.make_app_page({
 		parent: wrapper,
@@ -41,7 +51,9 @@ frappe.pages["warehouse-3d"].on_page_load = function (wrapper) {
 	loadScript(assets + "lib/three.r128.min.js", function () {
 		loadScript(assets + "lib/vue.3.5.13.global.prod.js", function () {
 			loadScript(assets + "warehouse_3d.js?v=" + Date.now(), function () {
-				if (window.WarehouseTheatre3D) window.WarehouseTheatre3D.init("wt3d-root");
+				if (!window.WarehouseTheatre3D) return;
+				open_asked_level();
+				window.WarehouseTheatre3D.init("wt3d-root");
 			});
 		});
 	});

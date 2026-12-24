@@ -55,7 +55,7 @@ class WMTestCase(IntegrationTestCase):
 				item_code=code,
 				item_group="All Item Groups",
 				stock_uom=kw.pop("stock_uom", "Nos"),
-				is_stock_item=1,
+				is_stock_item=kw.pop("is_stock_item", 1),
 				gst_hsn_code=HSN,
 				**kw,
 			).insert()

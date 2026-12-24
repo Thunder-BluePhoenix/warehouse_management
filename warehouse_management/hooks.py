@@ -55,6 +55,7 @@ fixtures = [
 # include js in doctype views
 # doctype_js = {"doctype" : "public/js/doctype.js"}
 doctype_js = {"Warehouse": "public/js/warehouse.js"}
+doctype_list_js = {"Sales Order": "public/js/sales_order_list.js"}
 
 # Jinja helpers for the WMS label print formats
 jinja = {
