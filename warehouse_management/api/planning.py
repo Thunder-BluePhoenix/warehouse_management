@@ -5,6 +5,7 @@ Each report has its own checkbox in WMS Settings, off by default. Amounts of mon
 import erpnext
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, nowdate
 
 from warehouse_management.api.insights import can_see_value
@@ -108,20 +109,22 @@ def cost_of_space(filters):
 def _earned(items, company, days):
 	"""{item: what its deliveries brought above their cost} over the last `days`; returns count against it."""
 	out = {}
-	for parent, child, extra in (
-		("Delivery Note", "Delivery Note Item", ""),
-		("Sales Invoice", "Sales Invoice Item", "AND p.update_stock = 1"),
-	):
+	for parent, child in (("Delivery Note", "Delivery Note Item"), ("Sales Invoice", "Sales Invoice Item")):
+		p, c = frappe.qb.DocType(parent), frappe.qb.DocType(child)
 		query = (
-			"SELECT c.item_code, SUM(c.base_net_amount - c.incoming_rate * c.stock_qty) "
-			"FROM `tab" + child + "` c JOIN `tab" + parent + "` p ON p.name = c.parent "
-			"WHERE p.docstatus = 1 " + extra + " AND p.company = %(company)s AND p.posting_date >= %(since)s "
-			"AND c.item_code IN %(items)s GROUP BY c.item_code"
+			frappe.qb.from_(c)
+			.join(p)
+			.on(p.name == c.parent)
+			.select(c.item_code, Sum(c.base_net_amount - c.incoming_rate * c.stock_qty))
+			.where(
+				(p.docstatus == 1) & (p.company == company) & (p.posting_date >= add_days(nowdate(), -days))
+			)
+			.where(c.item_code.isin(items or [""]))
+			.groupby(c.item_code)
 		)
-		for item, amount in frappe.db.sql(
-			query,
-			{"company": company, "since": add_days(nowdate(), -days), "items": tuple(items) or ("",)},
-		):
+		if parent == "Sales Invoice":
+			query = query.where(p.update_stock == 1)
+		for item, amount in query.run():
 			out[item] = out.get(item, 0) + flt(amount)
 	return out
 
