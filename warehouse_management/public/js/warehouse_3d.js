@@ -2959,13 +2959,15 @@ const Sidebar = defineComponent({
           <TreeNode v-for="r in store.treeRoots" :key="r.id" :node="r" :depth="0"/>
           <div v-if="!store.treeRoots.length" class="wt-t-empty">No warehouses to show</div>
         </div>
-        <div class="wt-sb-foot" v-if="health || has.problems || has.owners || has.wall || has.spots || has.bookings || has.tidy">
+        <div class="wt-sb-foot" v-if="health || has.problems || has.owners || has.wall || has.spots || has.bookings || has.tidy || has.bank || (has.reports||[]).length">
           <a v-if="health" class="wt-sb-btn" :href="health">✚ Health Check</a>
           <button v-if="has.problems" class="wt-sb-btn" @click="actions.openList('problems')">⚠ Open problems{{store.problems.length?' ('+store.problems.length+')':''}}</button>
           <button v-if="has.owners" class="wt-sb-btn" @click="actions.openList('owners')">👤 Zone owners</button>
           <button v-if="has.spots" class="wt-sb-btn" @click="actions.openList('spots')">✨ Find the best spot</button>
           <button v-if="has.bookings" class="wt-sb-btn" @click="actions.openList('bookings')">🎟 Booked levels{{store.bookings.length?' ('+store.bookings.length+')':''}}</button>
           <button v-if="has.tidy" class="wt-sb-btn" @click="actions.openList('tidy')">🧹 Tidy-up plan</button>
+          <a v-for="r in has.reports||[]" :key="r" class="wt-sb-btn" :href="'/app/query-report/'+encodeURIComponent(r)+'?warehouse='+encodeURIComponent(openId())">📊 {{r}}</a>
+          <a v-if="has.bank" class="wt-sb-btn" target="_blank" :href="'/api/method/warehouse_management.api.planning.get_bank_report?warehouse='+encodeURIComponent(openId())">🏦 Bank and insurance report</a>
           <a v-if="has.wall" class="wt-sb-btn" target="_blank" :href="'/warehouse-3d?wall='+encodeURIComponent(openId())">📺 Live wall screen</a>
         </div>
         <div class="wt-sb-foot" v-if="store.canEdit">

@@ -684,8 +684,17 @@ def get_user_access():
 	}
 
 
+# the reports the map links to: {name: its checkbox in WMS Settings}
+REPORTS = {
+	"Cost of Space": "enable_space_cost",
+	"Space to Rent": "enable_space_rent",
+	"When Will We Be Full": "enable_forecast",
+	"Slotting Suggestions": "enable_slotting",
+}
+
+
 def _profile(settings):
-	from warehouse_management.api.insights import views_for
+	from warehouse_management.api.insights import can_see_value, views_for
 
 	return {
 		"labels": _labels(settings),
@@ -700,6 +709,8 @@ def _profile(settings):
 		"spots": cint(settings.get("enable_best_spot")),
 		"bookings": cint(settings.get("enable_bookings")),
 		"tidy": cint(settings.get("enable_tidy_up")),
+		"bank": cint(settings.get("enable_bank_report")) and can_see_value(settings),
+		"reports": [name for name, flag in REPORTS.items() if cint(settings.get(flag))],
 	}
 
 

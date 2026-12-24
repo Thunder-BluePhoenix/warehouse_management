@@ -51,6 +51,9 @@
   "enable_health_check",
   "column_break_health",
   "count_overdue_days",
+  "health_more_checks",
+  "nearly_empty_percent",
+  "health_recipients",
   "limits_section",
   "idle_days",
   "expiry_days",
@@ -72,6 +75,22 @@
   "tidy_half_full",
   "tidy_max_moves",
   "route_start",
+  "reports_section",
+  "enable_space_cost",
+  "rent_per_area",
+  "bay_area",
+  "enable_space_rent",
+  "rent_out_per_area",
+  "rent_smallest_area",
+  "enable_forecast",
+  "forecast_days",
+  "forecast_warn",
+  "column_break_reports",
+  "enable_slotting",
+  "enable_scorecard",
+  "scorecard_late_days",
+  "enable_bank_report",
+  "bank_disclaimer",
   "replenishment_section",
   "enable_replenishment",
   "wave_section",
@@ -403,10 +422,32 @@
    "description": "A location with stock is listed when its last approved Cycle Count is older than this."
   },
   {
+   "fieldname": "health_more_checks",
+   "fieldtype": "Check",
+   "label": "More Checks",
+   "default": "0",
+   "depends_on": "enable_health_check",
+   "description": "Adds nearly empty levels, repeated count differences and busy items far from the start of the walk."
+  },
+  {
+   "fieldname": "nearly_empty_percent",
+   "fieldtype": "Percent",
+   "label": "Nearly Empty Up To (%)",
+   "default": "10",
+   "depends_on": "eval:doc.enable_health_check && doc.health_more_checks"
+  },
+  {
+   "fieldname": "health_recipients",
+   "fieldtype": "Small Text",
+   "label": "Email a Monthly Summary To",
+   "depends_on": "enable_health_check",
+   "description": "One email address per line. Left empty, nothing is sent."
+  },
+  {
    "fieldname": "limits_section",
    "fieldtype": "Section Break",
    "label": "Limits and Access",
-   "depends_on": "eval:doc.enable_color_by || doc.enable_health_check || doc.enable_count_suggestions || doc.enable_wall_screen"
+   "depends_on": "eval:doc.enable_color_by || doc.enable_health_check || doc.enable_count_suggestions || doc.enable_wall_screen || doc.enable_slotting || doc.enable_space_cost || doc.enable_bank_report"
   },
   {
    "fieldname": "idle_days",
@@ -430,7 +471,7 @@
    "label": "Traffic Period (Days)",
    "default": "30",
    "non_negative": 1,
-   "depends_on": "eval:doc.enable_traffic_view || doc.enable_count_suggestions"
+   "depends_on": "eval:doc.enable_traffic_view || doc.enable_count_suggestions || doc.enable_slotting"
   },
   {
    "default": "7",
@@ -476,7 +517,7 @@
    "fieldtype": "Table MultiSelect",
    "label": "Roles That See Stock Value Here",
    "options": "Has Role",
-   "depends_on": "eval:doc.enable_money_view || doc.enable_health_check",
+   "depends_on": "eval:doc.enable_money_view || doc.enable_health_check || doc.enable_space_cost || doc.enable_bank_report",
    "description": "For Money View and the Health Check. Empty means Stock Manager and System Manager. ERPNext's own reports and the level's stock list keep their own permissions."
   },
   {
@@ -554,8 +595,117 @@
    "fieldtype": "Link",
    "label": "Walk Starts At",
    "options": "Warehouse",
-   "depends_on": "enable_best_spot",
+   "depends_on": "eval:doc.enable_best_spot || doc.enable_slotting",
    "description": "A level next to the packing bench or the dock."
+  },
+  {
+   "fieldname": "reports_section",
+   "fieldtype": "Section Break",
+   "label": "Reports for the Owner"
+  },
+  {
+   "fieldname": "enable_space_cost",
+   "fieldtype": "Check",
+   "label": "Enable Cost of Space",
+   "default": "0",
+   "description": "What the space of each item costs, against what it earned."
+  },
+  {
+   "fieldname": "rent_per_area",
+   "fieldtype": "Currency",
+   "label": "Rent per Square Metre a Month",
+   "non_negative": 1,
+   "depends_on": "eval:doc.enable_space_cost || doc.enable_space_rent"
+  },
+  {
+   "fieldname": "bay_area",
+   "fieldtype": "Float",
+   "label": "Bay Size Without Measurements (m²)",
+   "default": "1.5",
+   "non_negative": 1,
+   "depends_on": "eval:doc.enable_space_cost || doc.enable_space_rent",
+   "description": "Used for a slot without a length and breadth."
+  },
+  {
+   "fieldname": "enable_space_rent",
+   "fieldtype": "Check",
+   "label": "Enable Space to Rent",
+   "default": "0"
+  },
+  {
+   "fieldname": "rent_out_per_area",
+   "fieldtype": "Currency",
+   "label": "Rent to Ask per Square Metre",
+   "non_negative": 1,
+   "depends_on": "enable_space_rent",
+   "description": "Left empty: the rent you pay."
+  },
+  {
+   "fieldname": "rent_smallest_area",
+   "fieldtype": "Float",
+   "label": "Smallest Area to Show (m²)",
+   "non_negative": 1,
+   "depends_on": "enable_space_rent"
+  },
+  {
+   "fieldname": "enable_forecast",
+   "fieldtype": "Check",
+   "label": "Enable When Will We Be Full",
+   "default": "0"
+  },
+  {
+   "fieldname": "forecast_days",
+   "fieldtype": "Int",
+   "label": "Based on the Last (Days)",
+   "default": "90",
+   "non_negative": 1,
+   "depends_on": "enable_forecast"
+  },
+  {
+   "fieldname": "forecast_warn",
+   "fieldtype": "Percent",
+   "label": "Almost Full From (%)",
+   "default": "85",
+   "depends_on": "enable_forecast"
+  },
+  {
+   "fieldname": "column_break_reports",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_slotting",
+   "fieldtype": "Check",
+   "label": "Enable Slotting Suggestions",
+   "default": "0",
+   "description": "Busy items that stand far from Walk Starts At, with a nearer level for each."
+  },
+  {
+   "fieldname": "enable_scorecard",
+   "fieldtype": "Check",
+   "label": "Enable Supplier and Transporter Scorecard",
+   "default": "0"
+  },
+  {
+   "fieldname": "scorecard_late_days",
+   "fieldtype": "Int",
+   "label": "Late After (Days)",
+   "default": "0",
+   "non_negative": 1,
+   "depends_on": "enable_scorecard"
+  },
+  {
+   "fieldname": "enable_bank_report",
+   "fieldtype": "Check",
+   "label": "Enable Bank and Insurance Report",
+   "default": "0",
+   "description": "A dated PDF with stock value by zone and a map. The button is on the map."
+  },
+  {
+   "fieldname": "bank_disclaimer",
+   "fieldtype": "Small Text",
+   "label": "Disclaimer",
+   "default": "This report shows what the stock system recorded at the time above. It is not a certified valuation.",
+   "depends_on": "enable_bank_report"
   },
   {
    "fieldname": "replenishment_section",
@@ -824,7 +974,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-25 09:00:00.000000",
+ "modified": "2026-12-25 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",
