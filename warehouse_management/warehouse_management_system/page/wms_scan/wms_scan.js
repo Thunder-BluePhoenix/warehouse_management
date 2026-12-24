@@ -18,6 +18,7 @@ const HISTORY_API = "warehouse_management.api.history.";
 const COUNTS_API = "warehouse_management.api.counts.";
 const TASKS_API = "warehouse_management.api.tasks.";
 const PRODUCTION_API = "warehouse_management.api.production.";
+const TOOLS_API = "warehouse_management.api.tools.";
 const PRACTICE_API = "warehouse_management.api.practice.";
 
 class WmsScan {
@@ -184,6 +185,7 @@ class WmsScan {
 			{ value: "pack", label: __("Pack") },
 			{ value: "count", label: __("Count") },
 			...(on.production ? [{ value: "production", label: __("Issue to production") }] : []),
+			...(on.tools ? [{ value: "tools", label: __("Lend or take back") }] : []),
 			...(on.history ? [{ value: "history", label: __("Where did it go?") }] : []),
 			...(on.see ? [{ value: "see", label: __("Show on the map") }] : []),
 			...(on.problem ? [{ value: "problem", label: __("Report a problem") }] : []),
@@ -225,6 +227,7 @@ class WmsScan {
 			see: "enable_scan_to_see",
 			problem: "enable_problem_pins",
 			tasks: "enable_task_queue",
+			tools: "enable_tool_store",
 			production: "enable_production_issue",
 			suggest: "enable_count_suggestions", // part of the Count task
 			practice: "enable_practice_mode", // a switch over every task
@@ -368,6 +371,8 @@ class WmsScan {
 			];
 		}
 		if (this.mode === "tasks") return [__("Press Start on the first task.")];
+		if (this.mode === "tools")
+			return [__("Practise the other tasks: the demo has no equipment to lend.")];
 		if (this.mode === "production")
 			return [__("Practise the other tasks: the demo has no Work Orders.")];
 		if (this.mode === "history")
@@ -433,6 +438,8 @@ class WmsScan {
 		this.placed = null; // sort: where the last scan goes
 		this.sorted_serials = new Set();
 		this.todo = null; // tasks: what there is to do
+		this.loans = null; // tools: what is out
+		this.back = null; // tools: the one that waits for its level
 		this.material = null; // production: what the Work Order still needs
 		this.history = null; // history: the story of the last scan
 	}
@@ -454,6 +461,8 @@ class WmsScan {
 		if (mode === "tasks") {
 			this.page.set_primary_action(__("Refresh"), () => this.load_todo());
 			this.load_todo();
+		} else if (mode === "tools") {
+			this.load_loans();
 		} else if (mode === "production") {
 			this.page.set_primary_action(__("Issue"), () => this.post_material());
 			this.load_material();
@@ -731,6 +740,86 @@ class WmsScan {
 							  )}</button>`
 					}
 				</div></div>`
+			)
+			.join("");
+		return [prompt, list];
+	}
+
+	// ── tools and rental units ─────────────────────────
+	async load_loans() {
+		const r = await frappe.call({ method: TOOLS_API + "get_loans" });
+		this.loans = r.message;
+		this.render();
+	}
+
+	async on_tools(s) {
+		if (s.kind === "location" && this.back) {
+			const r = await frappe.call({
+				method: TOOLS_API + "take_back",
+				args: { serial_no: this.back.serial_no, level: s.code },
+			});
+			frappe.show_alert({
+				message: r.message.late
+					? __("Back, {0} days late", [r.message.late])
+					: __("Back in stock"),
+				indicator: r.message.late ? "orange" : "green",
+			});
+			this.back = null;
+			return this.load_loans();
+		}
+		if (s.kind !== "serial") return this.fail(__("Scan the serial no of the equipment."));
+		this.back = (this.loans || []).find((l) => l.serial_no === s.serial_no) || null;
+		if (!this.back) this.lend(s);
+	}
+
+	lend(s) {
+		frappe.prompt(
+			[
+				{
+					fieldname: "borrower_type",
+					fieldtype: "Select",
+					options: ["Employee", "Customer", "Supplier", "User"],
+					default: "Employee",
+					label: __("Borrower Type"),
+					reqd: 1,
+				},
+				{
+					fieldname: "borrower",
+					fieldtype: "Dynamic Link",
+					options: "borrower_type",
+					label: __("Borrower"),
+					reqd: 1,
+				},
+				{ fieldname: "days", fieldtype: "Int", label: __("Days") },
+			],
+			async (values) => {
+				await frappe.call({
+					method: TOOLS_API + "lend",
+					args: { serial_no: s.serial_no, ...values },
+				});
+				frappe.utils.play_sound("submit");
+				this.load_loans();
+			},
+			__("Lend {0}", [s.serial_no])
+		);
+	}
+
+	render_tools(esc) {
+		const prompt = this.back
+			? __("{0} comes back: scan the level you put it on", [
+					`<b>${esc(this.back.serial_no)}</b>`,
+			  ])
+			: __("Scan the serial no: to lend it, or to take it back");
+		const list = (this.loans || [])
+			.map(
+				(l) => `<div class="wms-row"><div><b>${esc(l.serial_no)}</b> ${esc(
+					l.item_name || ""
+				)}<div class="text-muted">${esc(l.borrower)}</div></div>
+				<div class="wms-count ${l.overdue ? "text-danger" : ""}">${
+					l.overdue
+						? __("{0} days late", [l.overdue])
+						: frappe.datetime.str_to_user(l.due_on)
+				}</div></div>`
 			)
 			.join("");
 		return [prompt, list];
@@ -1412,6 +1501,8 @@ class WmsScan {
 		let list = "";
 		if (this.mode === "tasks") {
 			[prompt, list] = this.render_todo(esc);
+		} else if (this.mode === "tools") {
+			[prompt, list] = this.render_tools(esc);
 		} else if (this.mode === "production") {
 			[prompt, list] = this.render_production(esc);
 		} else if (this.mode === "putaway") {
@@ -1540,7 +1631,7 @@ class WmsScan {
 		this.render_practice(esc);
 		this.$body
 			.find(".wms-qty")
-			.toggle(!["move", "history", "see", "problem", "tasks"].includes(this.mode));
+			.toggle(!["move", "history", "see", "problem", "tasks", "tools"].includes(this.mode));
 		const $list = this.$body.find(".wms-list").html(list);
 		const task = (e, key) => this.todo.rows[+$(e.currentTarget).attr(key)];
 		$list.find("[data-start]").on("click", (e) => this.start_task(task(e, "data-start")));

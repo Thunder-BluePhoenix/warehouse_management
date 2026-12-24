@@ -205,7 +205,8 @@ def putaway(source_warehouse: str, lines: str | list):
 	return {"stock_entry": post_transfer(source_warehouse, lines, _("Put-away (WMS Scan)"))}
 
 
-def post_transfer(source_warehouse, lines, remarks):
+def post_transfer(source_warehouse, lines, remarks, to=None):
+	"""`to`: one warehouse for every line that need not be a storage level, instead of each line's target."""
 	if not lines:
 		frappe.throw(_("Nothing to put away."))
 	company = frappe.db.get_value("Warehouse", source_warehouse, "company")
@@ -218,7 +219,7 @@ def post_transfer(source_warehouse, lines, remarks):
 			"item_code": line["item_code"],
 			"qty": flt(line.get("qty")) or 1,
 			"s_warehouse": source_warehouse,
-			"t_warehouse": _target_warehouse(line["target"], company),
+			"t_warehouse": to or _target_warehouse(line["target"], company),
 		}
 		if line.get("serial_no") or line.get("batch_no"):
 			row.update(

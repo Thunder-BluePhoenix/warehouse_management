@@ -4,7 +4,17 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from warehouse_management.api import counts, move, practice, problems, production, space, tasks
+from warehouse_management.api import (
+	clients,
+	counts,
+	move,
+	practice,
+	problems,
+	production,
+	space,
+	tasks,
+	tools,
+)
 from warehouse_management.api import warehouse_3d as api
 from warehouse_management.api import warehouse_3d_setup as setup_api
 from warehouse_management.api.warehouse_3d import role_labels
@@ -31,6 +41,11 @@ WRITE_ENDPOINTS = [
 	space.book,
 	space.end_booking,
 	tasks.take,
+	clients.new_link,
+	clients.make_invoice,
+	clients.get_client_window,
+	tools.lend,
+	tools.take_back,
 	tasks.drop,
 	production.issue,
 ]

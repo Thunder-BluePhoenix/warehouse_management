@@ -106,6 +106,17 @@
   "enable_loading_plan",
   "vehicle_sizes",
   "load_fill_percent",
+  "clients_section",
+  "enable_client_stock",
+  "enable_client_billing",
+  "enable_client_window",
+  "client_link_days",
+  "client_sees_locations",
+  "client_sees_batches",
+  "column_break_clients",
+  "enable_tool_store",
+  "loan_warehouse",
+  "loan_days",
   "reports_section",
   "enable_space_cost",
   "rent_per_area",
@@ -840,6 +851,82 @@
    "description": "Boxes never fill a truck completely."
   },
   {
+   "fieldname": "clients_section",
+   "fieldtype": "Section Break",
+   "label": "Clients and Tools"
+  },
+  {
+   "fieldname": "enable_client_stock",
+   "fieldtype": "Check",
+   "label": "Enable Client Stock",
+   "default": "0",
+   "description": "Whose stock it is: set Stock Belongs To on an item, or on a level, zone or floor. See the Client Stock report."
+  },
+  {
+   "fieldname": "enable_client_billing",
+   "fieldtype": "Check",
+   "label": "Enable Client Billing",
+   "default": "0",
+   "description": "Storage and handling become a draft Sales Invoice, by the Client Rate."
+  },
+  {
+   "fieldname": "enable_client_window",
+   "fieldtype": "Check",
+   "label": "Enable Client Window",
+   "default": "0",
+   "description": "A private link where a client sees only their own stock. Make one from the Client Link list."
+  },
+  {
+   "fieldname": "client_link_days",
+   "fieldtype": "Int",
+   "label": "A Link Works For (Days)",
+   "default": "30",
+   "non_negative": 1,
+   "depends_on": "enable_client_window"
+  },
+  {
+   "fieldname": "client_sees_locations",
+   "fieldtype": "Check",
+   "label": "The Client Sees Locations",
+   "default": "0",
+   "depends_on": "enable_client_window"
+  },
+  {
+   "fieldname": "client_sees_batches",
+   "fieldtype": "Check",
+   "label": "The Client Sees Batches and Expiry",
+   "default": "0",
+   "depends_on": "enable_client_window"
+  },
+  {
+   "fieldname": "column_break_clients",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_tool_store",
+   "fieldtype": "Check",
+   "label": "Enable the Tool and Rental Store",
+   "default": "0",
+   "description": "WMS Scan lends serial-numbered equipment and takes it back."
+  },
+  {
+   "fieldname": "loan_warehouse",
+   "fieldtype": "Link",
+   "label": "Out on Loan",
+   "options": "Warehouse",
+   "depends_on": "enable_tool_store",
+   "mandatory_depends_on": "enable_tool_store",
+   "description": "Lent equipment stays in your stock, in this warehouse."
+  },
+  {
+   "fieldname": "loan_days",
+   "fieldtype": "Int",
+   "label": "Due Back After (Days)",
+   "default": "7",
+   "non_negative": 1,
+   "depends_on": "enable_tool_store"
+  },
+  {
    "fieldname": "reports_section",
    "fieldtype": "Section Break",
    "label": "Reports for the Owner"
@@ -1215,7 +1302,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-25 12:00:00.000000",
+ "modified": "2026-12-25 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",
