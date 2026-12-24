@@ -34,6 +34,7 @@ VIEW_FLAGS = {
 	"Idle Stock": "enable_idle_view",
 	"Expiry": "enable_expiry_view",
 	"Count Progress": "enable_count_view",
+	"Free to Sell": "enable_sellable_view",
 }
 ROWS = 50  # worst cases listed per Health Check section; the count covers all of them
 
@@ -372,6 +373,34 @@ def _count_progress(levels, level_of, settings):
 	return legend, out
 
 
+def _sellable(levels, level_of, settings):
+	"""How much of the stock is still free, item by item: units of different items are never added together."""
+	from warehouse_management.api.refill import _stock
+
+	items = frappe.get_all(
+		"Bin", {"warehouse": ["in", list(level_of) or [""]], "actual_qty": [">", 0]}, pluck="item_code"
+	)
+	legend = [
+		(GREEN, _("Free to sell")),
+		(AMBER, _("Partly promised")),
+		(RED, _("All promised")),
+	]
+	rows = {}
+	for b in _stock(set(items)):
+		if level_of.get(b.warehouse) == b.level:
+			free = flt(b.free) + (0 if cint(settings.sellable_counts_holds) else b.held)
+			rows.setdefault(b.level, []).append((max(min(free, b.actual_qty), 0), flt(b.actual_qty)))
+	out = {}
+	for lv, mine in rows.items():
+		some, whole = any(f for f, _q in mine), all(f >= q for f, q in mine)
+		if len(mine) == 1:
+			text = _("{0} of {1} free").format(f"{mine[0][0]:g}", f"{mine[0][1]:g}")
+		else:
+			text = _("{0} of {1} items have free stock").format(sum(1 for f, _q in mine if f), len(mine))
+		out[lv] = [0 if whole else 1 if some else 2, text]
+	return legend, out
+
+
 def _expiry_text(days):
 	if days < 0:
 		return _("Expired {0} days ago").format(-days)
@@ -385,6 +414,7 @@ _VIEWS = {
 	"Idle Stock": _idle,
 	"Expiry": _expiry,
 	"Count Progress": _count_progress,
+	"Free to Sell": _sellable,
 }
 
 
@@ -422,14 +452,28 @@ def get_health(company: str, warehouse: str | None = None):
 		)
 	level_of = {w: lv for w, lv in level_of.items() if lv in on}
 	levels = [lv for lv in levels if lv in on]
+	if not warehouse and len(set(settings_names(list(on)).values())) == 1:
+		settings = settings_for(
+			next(iter(on))
+		)  # the whole company follows one WMS Settings: its limits apply
 
-	valued = set(_where_enabled(list(on), can_see_value))
+	return _health(company, settings, level_of, levels, found, set(_where_enabled(list(on), can_see_value)))
+
+
+def _health(company, settings, level_of, levels, found, valued):
 	checks = [
 		_check_idle(level_of, cint(settings.idle_days) or 90),
 		_check_expiry(level_of, cint(settings.expiry_days) or 30),
 		_check_overfull(levels, level_of, found),
 		_check_counts(levels, level_of, cint(settings.count_overdue_days) or 90),
 	]
+	if cint(settings.health_more_checks):
+		checks += [
+			_check_nearly_empty(levels, flt(settings.nearly_empty_percent) or 10),
+			_check_differences(levels, level_of),
+		]
+		if settings.route_start:
+			checks.append(_check_far(levels, level_of, settings))
 	for c in checks:
 		for r in c["rows"]:
 			if r["warehouse"] not in valued:
@@ -542,3 +586,124 @@ def _check_counts(levels, level_of, limit):
 		"needs_levels": 1,
 		"rows": rows,
 	}
+
+
+def _check_nearly_empty(levels, limit):
+	from warehouse_management.api.space import Shelves
+
+	rules = {r.name: r for r in frappe.get_all("Warehouse", {"name": ["in", levels or [""]]}, ["name"])}
+	shelves = Shelves(rules)
+	fill = {lv: shelves.fill(lv) for lv in levels}
+	rows = [
+		{"warehouse": lv, "detail": _("{0}% full").format(f"{f * 100:.0f}"), "ratio": f}
+		for lv, f in fill.items()
+		if f and f * 100 <= limit
+	]
+	rows.sort(key=lambda r: (r["ratio"], r["warehouse"]))
+	return {
+		"key": "nearly_empty",
+		"title": _("Levels at most {0}% full").format(f"{limit:g}"),
+		"hint": _("Space that can be freed. The Tidy-up Plan on the map suggests where the stock fits."),
+		"needs_levels": 1,
+		"rows": rows,
+	}
+
+
+def _check_differences(levels, level_of, days=180):
+	"""Levels where more than one approved count in half a year found a difference."""
+	from warehouse_management.warehouse_management_system.doctype.cycle_count.cycle_count import differs
+
+	known, off = set(levels), {}
+	for r in frappe.db.sql(
+		"""
+		SELECT i.parent, i.warehouse, i.variance, i.counted_serials, i.expected_serials
+		FROM `tabCycle Count Item` i JOIN `tabCycle Count` c ON c.name = i.parent
+		WHERE c.docstatus = 1 AND c.counted_at >= %(since)s AND i.warehouse IN %(whs)s
+	""",
+		{"since": add_days(now_datetime(), -days), "whs": tuple(level_of) or ("",)},
+		as_dict=True,
+	):
+		if level_of[r.warehouse] in known and differs(r):
+			off.setdefault(level_of[r.warehouse], set()).add(r.parent)
+	rows = [
+		{"warehouse": lv, "detail": _("{0} counts with a difference").format(len(c)), "n": len(c), "bad": 1}
+		for lv, c in off.items()
+		if len(c) > 1
+	]
+	rows.sort(key=lambda r: (-r["n"], r["warehouse"]))
+	return {
+		"key": "differences",
+		"title": _("Repeated count differences"),
+		"hint": _("Theft, mis-picks or poor scanning. Find out what happens at these levels."),
+		"needs_levels": 1,
+		"rows": rows,
+	}
+
+
+def _check_far(levels, level_of, settings):
+	from warehouse_management.api.route import distance, places
+
+	days = cint(settings.traffic_days) or 30
+	moves = movements({w: lv for w, lv in level_of.items() if lv in set(levels)}, days)
+	at = places([*levels, settings.route_start])
+	far = {lv: distance(at.get(settings.route_start), at.get(lv)) for lv in levels}
+	middle = sorted(far.values())[len(far) // 2] if far else 0
+	busy = sorted(moves, key=lambda lv: -moves[lv])[: max(len(moves) // 4, 1)]  # the busiest quarter
+	rows = [
+		{
+			"warehouse": lv,
+			"detail": _("{0} movements in {1} days, {2} m away").format(moves[lv], days, f"{far[lv]:.0f}"),
+			"walk": moves[lv] * far[lv],
+		}
+		for lv in busy
+		if moves[lv] > 1 and far[lv] > middle
+	]
+	rows.sort(key=lambda r: -r["walk"])
+	return {
+		"key": "far",
+		"title": _("Busy levels far from the start of the walk"),
+		"hint": _("Extra walking on every order. The Slotting Suggestions report names a nearer level."),
+		"needs_levels": 1,
+		"rows": rows,
+	}
+
+
+# ── the monthly summary email ──
+
+
+def email_health():
+	"""Scheduler (monthly): the Health Check in short, for each WMS Settings that names recipients. Stock value is left
+	out: an email goes further than the roles that may see it."""
+	for name in frappe.get_all("WMS Settings", {"enable_health_check": 1}, pluck="name"):
+		settings = settings_for_name(name)
+		to = [a.strip() for a in (settings.health_recipients or "").splitlines() if a.strip()]
+		if not to:
+			continue
+		for company in frappe.get_all("Company", pluck="name"):
+			found = {
+				w.name: w
+				for w in frappe.get_all(
+					"Warehouse",
+					{"company": company, "is_group": 0, "disabled": 0},
+					["name", "wt_warehouse_type", "wt_max_weight_kg"],
+				)
+			}
+			ws = settings_names(list(found))
+			levels = [w for w in found if found[w].wt_warehouse_type == "Level"]
+			level_of = {w: w for w in found if found[w].wt_warehouse_type != "Tote"} | _level_of(levels)
+			level_of = {w: lv for w, lv in level_of.items() if ws.get(lv) == name}
+			if not level_of:
+				continue
+			checks = _health(
+				company, settings, level_of, [lv for lv in levels if ws.get(lv) == name], found, set()
+			)
+			rows = "".join(
+				f"<tr><td>{c['title']}</td><td align='right'><b>{c['count']}</b></td></tr>"
+				for c in checks["checks"]
+			)
+			link = frappe.utils.get_url("/app/wms-health")
+			frappe.sendmail(
+				recipients=to,
+				subject=_("Warehouse Health Check: {0}").format(company),
+				message=f"<table cellpadding='6'>{rows}</table><p><a href='{link}'>{_('Open the Health Check')}</a></p>",
+			)

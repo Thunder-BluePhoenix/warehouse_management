@@ -29,12 +29,22 @@ def validate_storage_rules(doc, method=None):
 	"""before_submit on stock vouchers: a target level's bay type must match the item's, and its weight
 	limit is enforced as configured on the warehouse (Warn = message, Block = refuse)."""
 	table, wh_field, qty_field = INCOMING[doc.doctype]
+	if doc.doctype == "Stock Entry":
+		from warehouse_management.api.quarantine import guard
+
+		guard(doc)
 	if doc.doctype == "Purchase Invoice" and not doc.get("update_stock"):
 		return
 	rows = [r for r in doc.get(table) or [] if r.get(wh_field)]
 	if not rows:
 		return
 	level_of = {wh: location_of(wh) for wh in {r.get(wh_field) for r in rows}}
+	from warehouse_management.api.danger import check_incoming
+	from warehouse_management.api.space import warn_booked
+
+	incoming = {(level_of[r.get(wh_field)], r.item_code) for r in rows if level_of[r.get(wh_field)]}
+	warn_booked(doc, incoming)
+	check_incoming(incoming)
 	rules = _level_rules(set(level_of.values()) - {None})
 	if not rules:
 		return
@@ -56,7 +66,13 @@ def validate_storage_rules(doc, method=None):
 
 
 def check_tote_move(tote_warehouse, level):
-	"""Moving a tote puts its contents on `level`: the same bay-type and weight rules as a posting."""
+	"""Moving a tote puts its contents on `level`: the same rules as a posting."""
+	from warehouse_management.api.danger import check_incoming
+	from warehouse_management.api.quarantine import release_tote
+
+	release_tote(tote_warehouse, level)
+	inside = frappe.get_all("Bin", {"warehouse": tote_warehouse, "actual_qty": [">", 0]}, pluck="item_code")
+	check_incoming({(level, item) for item in inside})
 	rule = _level_rules({level}).get(level)
 	if not rule:
 		return

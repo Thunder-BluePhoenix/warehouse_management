@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="{{ frappe.local.lang }}">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="robots" content="noindex, nofollow">
+	<meta name="referrer" content="no-referrer">
+	<title>{{ _("Your stock") }}</title>
+	<style>
+		:root { color-scheme: light dark; }
+		body { font: 16px/1.5 system-ui, sans-serif; max-width: 860px; margin: 0 auto; padding: 24px 16px 60px; }
+		h1 { font-size: 24px; margin: 0; } .muted { opacity: .7; font-size: 14px; }
+		input { font: inherit; width: 100%; box-sizing: border-box; padding: 10px 12px; margin: 18px 0 8px; }
+		table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: 10px 6px; border-bottom: 1px solid #8884; vertical-align: top; }
+		.num { text-align: right; white-space: nowrap; font-weight: 600; } [hidden] { display: none; }
+	</style>
+</head>
+<body>
+	<h1 id="who">{{ _("Your stock") }}</h1>
+	<div id="at" class="muted" role="status">{{ _("Loading…") }}</div>
+	<input id="find" type="search" placeholder="{{ _('Search') }}" aria-label="{{ _('Search') }}" hidden>
+	<table hidden><thead><tr><th>{{ _("Item") }}</th><th class="num">{{ _("In stock") }}</th></tr></thead><tbody></tbody></table>
+	<script>
+		const $ = (q) => document.querySelector(q);
+		const line = (text) => { const d = document.createElement("div"); d.className = "muted"; d.textContent = text; return d; };
+		(async () => {
+			const answer = await fetch("/api/method/warehouse_management.api.clients.get_client_window", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "X-Frappe-CSRF-Token": "{{ csrf_token }}" },
+				body: JSON.stringify({ key: location.hash.slice(1) }),
+			}).catch(() => null);
+			const data = answer && answer.ok && (await answer.json()).message;
+			if (!data) {
+				$("#at").textContent = {{ _("This link is not valid any more. Ask your warehouse for a new one.") | tojson }};
+				return;
+			}
+			$("#who").textContent = data.customer;
+			$("#at").textContent = `${data.company} · ${data.at}`;
+			const body = $("tbody");
+			for (const r of data.rows) {
+				const tr = body.insertRow(), item = tr.insertCell(), qty = tr.insertCell();
+				item.append(r.item_name || r.item_code, line(r.item_code));
+				for (const p of r.places || []) item.append(line(`${p.place}: ${p.qty}`));
+				for (const b of r.batches || []) item.append(line(`${b.batch}${b.expiry ? ` (${b.expiry})` : ""}: ${b.qty}`));
+				qty.className = "num";
+				qty.textContent = `${r.qty} ${r.uom}`;
+			}
+			if (!data.rows.length) $("#at").append(line({{ _("Nothing is in stock.") | tojson }}));
+			$("table").hidden = $("#find").hidden = !data.rows.length;
+			$("#find").oninput = (e) => {
+				for (const tr of body.rows) tr.hidden = !tr.textContent.toLowerCase().includes(e.target.value.toLowerCase());
+			};
+		})();
+	</script>
+</body>
+</html>

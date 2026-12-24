@@ -45,10 +45,15 @@
   "enable_idle_view",
   "enable_expiry_view",
   "enable_count_view",
+  "enable_sellable_view",
+  "sellable_counts_holds",
   "health_section",
   "enable_health_check",
   "column_break_health",
   "count_overdue_days",
+  "health_more_checks",
+  "nearly_empty_percent",
+  "health_recipients",
   "limits_section",
   "idle_days",
   "expiry_days",
@@ -59,6 +64,86 @@
   "safety_high_level",
   "value_high",
   "value_roles",
+  "space_section",
+  "enable_best_spot",
+  "best_spot_count",
+  "best_spot_prefer",
+  "enable_bookings",
+  "booking_hours",
+  "column_break_space",
+  "enable_tidy_up",
+  "tidy_half_full",
+  "tidy_max_moves",
+  "route_start",
+  "flow_section",
+  "enable_quarantine",
+  "quarantine_role",
+  "quarantine_needs_inspection",
+  "enable_danger_check",
+  "keep_apart",
+  "danger_action",
+  "column_break_flow",
+  "enable_walking_route",
+  "route_end",
+  "enable_task_queue",
+  "task_order",
+  "task_hours",
+  "enable_production_issue",
+  "layout_section",
+  "enable_replay",
+  "replay_days",
+  "column_break_layout",
+  "enable_layout_trial",
+  "trial_role",
+  "enable_floor_plan",
+  "docks_section",
+  "enable_dock_appointments",
+  "docks",
+  "dock_minutes",
+  "enable_fit_check",
+  "fit_spare_percent",
+  "column_break_docks",
+  "enable_loading_plan",
+  "vehicle_sizes",
+  "load_fill_percent",
+  "clients_section",
+  "enable_client_stock",
+  "enable_client_billing",
+  "enable_client_window",
+  "client_link_days",
+  "client_sees_locations",
+  "client_sees_batches",
+  "column_break_clients",
+  "enable_tool_store",
+  "loan_warehouse",
+  "loan_days",
+  "connected_section",
+  "enable_offline_scan",
+  "enable_channels",
+  "column_break_connected",
+  "enable_whatsapp",
+  "whatsapp_people",
+  "whatsapp_phone_id",
+  "whatsapp_token",
+  "whatsapp_app_secret",
+  "whatsapp_verify_token",
+  "whatsapp_api_version",
+  "reports_section",
+  "enable_space_cost",
+  "rent_per_area",
+  "bay_area",
+  "enable_space_rent",
+  "rent_out_per_area",
+  "rent_smallest_area",
+  "enable_forecast",
+  "forecast_days",
+  "forecast_warn",
+  "column_break_reports",
+  "enable_slotting",
+  "enable_scorecard",
+  "scorecard_late_days",
+  "enable_bank_report",
+  "bank_disclaimer",
   "replenishment_section",
   "enable_replenishment",
   "wave_section",
@@ -294,7 +379,7 @@
    "fieldname": "color_by_default",
    "fieldtype": "Select",
    "label": "Colour the Map By",
-   "options": "Fill\nStock Value\nSafety\nTraffic\nIdle Stock\nExpiry\nCount Progress",
+   "options": "Fill\nStock Value\nSafety\nTraffic\nIdle Stock\nExpiry\nCount Progress\nFree to Sell",
    "default": "Fill",
    "depends_on": "eval:doc.enable_color_by",
    "description": "What the map opens with. Used only if that view is enabled."
@@ -350,6 +435,21 @@
    "label": "Enable Count Progress"
   },
   {
+   "fieldname": "enable_sellable_view",
+   "fieldtype": "Check",
+   "label": "Enable Free to Sell",
+   "default": "0",
+   "depends_on": "eval:doc.enable_color_by",
+   "description": "Separates free stock from stock promised to orders and picks."
+  },
+  {
+   "fieldname": "sellable_counts_holds",
+   "fieldtype": "Check",
+   "label": "Count Short Holds as Promised",
+   "default": "1",
+   "depends_on": "eval:doc.enable_color_by && doc.enable_sellable_view"
+  },
+  {
    "fieldname": "health_section",
    "fieldtype": "Section Break",
    "label": "Warehouse Health Check"
@@ -375,10 +475,32 @@
    "description": "A location with stock is listed when its last approved Cycle Count is older than this."
   },
   {
+   "fieldname": "health_more_checks",
+   "fieldtype": "Check",
+   "label": "More Checks",
+   "default": "0",
+   "depends_on": "enable_health_check",
+   "description": "Adds nearly empty levels, repeated count differences and busy items far from the start of the walk."
+  },
+  {
+   "fieldname": "nearly_empty_percent",
+   "fieldtype": "Percent",
+   "label": "Nearly Empty Up To (%)",
+   "default": "10",
+   "depends_on": "eval:doc.enable_health_check && doc.health_more_checks"
+  },
+  {
+   "fieldname": "health_recipients",
+   "fieldtype": "Small Text",
+   "label": "Email a Monthly Summary To",
+   "depends_on": "enable_health_check",
+   "description": "One email address per line. Left empty, nothing is sent."
+  },
+  {
    "fieldname": "limits_section",
    "fieldtype": "Section Break",
    "label": "Limits and Access",
-   "depends_on": "eval:doc.enable_color_by || doc.enable_health_check || doc.enable_count_suggestions || doc.enable_wall_screen"
+   "depends_on": "eval:doc.enable_color_by || doc.enable_health_check || doc.enable_count_suggestions || doc.enable_wall_screen || doc.enable_slotting || doc.enable_space_cost || doc.enable_bank_report"
   },
   {
    "fieldname": "idle_days",
@@ -402,7 +524,7 @@
    "label": "Traffic Period (Days)",
    "default": "30",
    "non_negative": 1,
-   "depends_on": "eval:doc.enable_traffic_view || doc.enable_count_suggestions"
+   "depends_on": "eval:doc.enable_traffic_view || doc.enable_count_suggestions || doc.enable_slotting"
   },
   {
    "default": "7",
@@ -448,8 +570,553 @@
    "fieldtype": "Table MultiSelect",
    "label": "Roles That See Stock Value Here",
    "options": "Has Role",
-   "depends_on": "eval:doc.enable_money_view || doc.enable_health_check",
+   "depends_on": "eval:doc.enable_money_view || doc.enable_health_check || doc.enable_space_cost || doc.enable_bank_report",
    "description": "For Money View and the Health Check. Empty means Stock Manager and System Manager. ERPNext's own reports and the level's stock list keep their own permissions."
+  },
+  {
+   "fieldname": "space_section",
+   "fieldtype": "Section Break",
+   "label": "Space"
+  },
+  {
+   "fieldname": "enable_best_spot",
+   "fieldtype": "Check",
+   "label": "Enable Best Spot",
+   "default": "0",
+   "description": "Name an item and a quantity on the map, and the best free levels light up."
+  },
+  {
+   "fieldname": "best_spot_count",
+   "fieldtype": "Int",
+   "label": "Spots to Show",
+   "default": "5",
+   "non_negative": 1,
+   "depends_on": "enable_best_spot"
+  },
+  {
+   "fieldname": "best_spot_prefer",
+   "fieldtype": "Select",
+   "label": "Prefer",
+   "options": "Nearest\nEmptiest\nSame Item",
+   "default": "Nearest",
+   "depends_on": "enable_best_spot",
+   "description": "Nearest is measured from the start of the walk, or in floor order when none is set."
+  },
+  {
+   "fieldname": "enable_bookings",
+   "fieldtype": "Check",
+   "label": "Enable Booking Levels",
+   "default": "0",
+   "description": "Keep levels free for goods that are on their way. Who may book is set by the permissions of Level Booking."
+  },
+  {
+   "fieldname": "booking_hours",
+   "fieldtype": "Float",
+   "label": "Booking Lasts (Hours)",
+   "default": "24",
+   "non_negative": 1,
+   "depends_on": "enable_bookings"
+  },
+  {
+   "fieldname": "column_break_space",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_tidy_up",
+   "fieldtype": "Check",
+   "label": "Enable Tidy-up Plan",
+   "default": "0",
+   "description": "Suggests moves that empty half-used levels into others with room. Needs capacities on the levels."
+  },
+  {
+   "fieldname": "tidy_half_full",
+   "fieldtype": "Percent",
+   "label": "Half-empty Up To (%)",
+   "default": "50",
+   "depends_on": "enable_tidy_up"
+  },
+  {
+   "fieldname": "tidy_max_moves",
+   "fieldtype": "Int",
+   "label": "Moves at Most",
+   "default": "12",
+   "non_negative": 1,
+   "depends_on": "enable_tidy_up"
+  },
+  {
+   "fieldname": "route_start",
+   "fieldtype": "Link",
+   "label": "Walk Starts At",
+   "options": "Warehouse",
+   "depends_on": "eval:doc.enable_best_spot || doc.enable_slotting || doc.enable_walking_route || doc.health_more_checks",
+   "description": "A level next to the packing bench or the dock."
+  },
+  {
+   "fieldname": "flow_section",
+   "fieldtype": "Section Break",
+   "label": "Safety and Flow"
+  },
+  {
+   "fieldname": "enable_quarantine",
+   "fieldtype": "Check",
+   "label": "Enable Quarantine",
+   "default": "0",
+   "description": "Nothing may leave a level with Is Rejected Warehouse ticked until somebody releases it."
+  },
+  {
+   "fieldname": "quarantine_role",
+   "fieldtype": "Link",
+   "label": "Who May Release",
+   "options": "Role",
+   "depends_on": "enable_quarantine",
+   "description": "Left empty: everybody who may submit Stock Entries."
+  },
+  {
+   "fieldname": "quarantine_needs_inspection",
+   "fieldtype": "Check",
+   "label": "Needs an Accepted Quality Inspection",
+   "default": "0",
+   "depends_on": "enable_quarantine"
+  },
+  {
+   "fieldname": "enable_danger_check",
+   "fieldtype": "Check",
+   "label": "Enable Danger Check",
+   "default": "0",
+   "description": "Finds goods that stand too close together, and shows exits and extinguishers (Safety Point)."
+  },
+  {
+   "fieldname": "keep_apart",
+   "fieldtype": "Table",
+   "label": "Keep Apart",
+   "options": "WMS Keep Apart",
+   "depends_on": "enable_danger_check"
+  },
+  {
+   "fieldname": "danger_action",
+   "fieldtype": "Select",
+   "label": "When Goods Are Put Too Close",
+   "options": "Warn\nBlock",
+   "default": "Warn",
+   "depends_on": "enable_danger_check"
+  },
+  {
+   "fieldname": "column_break_flow",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_walking_route",
+   "fieldtype": "Check",
+   "label": "Enable Walking Route",
+   "default": "0",
+   "description": "Puts the stops of a pick in a short walking order and draws the walk on the map."
+  },
+  {
+   "fieldname": "route_end",
+   "fieldtype": "Link",
+   "label": "Walk Ends At",
+   "options": "Warehouse",
+   "depends_on": "enable_walking_route"
+  },
+  {
+   "fieldname": "enable_task_queue",
+   "fieldtype": "Check",
+   "label": "Enable the Task Queue",
+   "default": "0",
+   "description": "WMS Scan gets one list of picks, refills, put-aways and counts, which people take or are given."
+  },
+  {
+   "fieldname": "task_order",
+   "fieldtype": "Small Text",
+   "label": "Order of the Tasks",
+   "default": "Pick\nRefill\nPut Away\nCount",
+   "depends_on": "enable_task_queue",
+   "description": "One per line."
+  },
+  {
+   "fieldname": "task_hours",
+   "fieldtype": "Float",
+   "label": "A Task Is Free Again After (Hours)",
+   "default": "4",
+   "non_negative": 1,
+   "depends_on": "enable_task_queue"
+  },
+  {
+   "fieldname": "enable_production_issue",
+   "fieldtype": "Check",
+   "label": "Enable Issue to Production",
+   "default": "0",
+   "description": "WMS Scan can issue the material of a Work Order from the levels it is scanned on."
+  },
+  {
+   "fieldname": "layout_section",
+   "fieldtype": "Section Break",
+   "label": "Layout and Time"
+  },
+  {
+   "fieldname": "enable_replay",
+   "fieldtype": "Check",
+   "label": "Enable Warehouse Replay",
+   "default": "0",
+   "description": "The map shows how the warehouse looked on a past day."
+  },
+  {
+   "fieldname": "replay_days",
+   "fieldtype": "Int",
+   "label": "Go Back at Most (Days)",
+   "default": "90",
+   "non_negative": 1,
+   "depends_on": "enable_replay"
+  },
+  {
+   "fieldname": "column_break_layout",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_layout_trial",
+   "fieldtype": "Check",
+   "label": "Enable Layout Trial",
+   "default": "0",
+   "description": "Copy a floor, change its racks and compare the capacity before buying them."
+  },
+  {
+   "fieldname": "trial_role",
+   "fieldtype": "Link",
+   "label": "Who May Create a Trial",
+   "options": "Role",
+   "depends_on": "enable_layout_trial",
+   "description": "Left empty: everybody who may create a Layout Trial."
+  },
+  {
+   "fieldname": "enable_floor_plan",
+   "fieldtype": "Check",
+   "label": "Enable Floor Drawings",
+   "default": "0",
+   "description": "Shows the drawing of a floor under its racks. Upload it on the Warehouse of the floor."
+  },
+  {
+   "fieldname": "docks_section",
+   "fieldtype": "Section Break",
+   "label": "Trucks and Docks"
+  },
+  {
+   "fieldname": "enable_dock_appointments",
+   "fieldtype": "Check",
+   "label": "Enable Dock Appointments",
+   "default": "0"
+  },
+  {
+   "fieldname": "docks",
+   "fieldtype": "Small Text",
+   "label": "Docks",
+   "default": "Dock 1\nDock 2",
+   "depends_on": "enable_dock_appointments",
+   "description": "One per line."
+  },
+  {
+   "fieldname": "dock_minutes",
+   "fieldtype": "Int",
+   "label": "Minutes per Appointment",
+   "default": "60",
+   "non_negative": 1,
+   "depends_on": "enable_dock_appointments"
+  },
+  {
+   "fieldname": "enable_fit_check",
+   "fieldtype": "Check",
+   "label": "Enable Will It Fit",
+   "default": "0",
+   "description": "Compares box sizes (on the Item) with shelf sizes (on the level) for a Purchase Order or an item."
+  },
+  {
+   "fieldname": "fit_spare_percent",
+   "fieldtype": "Percent",
+   "label": "Space to Leave Free (%)",
+   "default": "10",
+   "depends_on": "enable_fit_check"
+  },
+  {
+   "fieldname": "column_break_docks",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_loading_plan",
+   "fieldtype": "Check",
+   "label": "Enable Loading Plan",
+   "default": "0",
+   "description": "A top view of the truck on the Delivery Trip, loaded in reverse delivery order."
+  },
+  {
+   "fieldname": "vehicle_sizes",
+   "fieldtype": "Table",
+   "label": "Vehicle Sizes",
+   "options": "WMS Vehicle Size",
+   "depends_on": "enable_loading_plan"
+  },
+  {
+   "fieldname": "load_fill_percent",
+   "fieldtype": "Percent",
+   "label": "How Well Boxes Fill the Space (%)",
+   "default": "80",
+   "depends_on": "enable_loading_plan",
+   "description": "Boxes never fill a truck completely."
+  },
+  {
+   "fieldname": "clients_section",
+   "fieldtype": "Section Break",
+   "label": "Clients and Tools"
+  },
+  {
+   "fieldname": "enable_client_stock",
+   "fieldtype": "Check",
+   "label": "Enable Client Stock",
+   "default": "0",
+   "description": "Whose stock it is: set Stock Belongs To on an item, or on a level, zone or floor. See the Client Stock report."
+  },
+  {
+   "fieldname": "enable_client_billing",
+   "fieldtype": "Check",
+   "label": "Enable Client Billing",
+   "default": "0",
+   "description": "Storage and handling become a draft Sales Invoice, by the Client Rate."
+  },
+  {
+   "fieldname": "enable_client_window",
+   "fieldtype": "Check",
+   "label": "Enable Client Window",
+   "default": "0",
+   "description": "A private link where a client sees only their own stock. Make one from the Client Link list."
+  },
+  {
+   "fieldname": "client_link_days",
+   "fieldtype": "Int",
+   "label": "A Link Works For (Days)",
+   "default": "30",
+   "non_negative": 1,
+   "depends_on": "enable_client_window"
+  },
+  {
+   "fieldname": "client_sees_locations",
+   "fieldtype": "Check",
+   "label": "The Client Sees Locations",
+   "default": "0",
+   "depends_on": "enable_client_window"
+  },
+  {
+   "fieldname": "client_sees_batches",
+   "fieldtype": "Check",
+   "label": "The Client Sees Batches and Expiry",
+   "default": "0",
+   "depends_on": "enable_client_window"
+  },
+  {
+   "fieldname": "column_break_clients",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_tool_store",
+   "fieldtype": "Check",
+   "label": "Enable the Tool and Rental Store",
+   "default": "0",
+   "description": "WMS Scan lends serial-numbered equipment and takes it back."
+  },
+  {
+   "fieldname": "loan_warehouse",
+   "fieldtype": "Link",
+   "label": "Out on Loan",
+   "options": "Warehouse",
+   "depends_on": "enable_tool_store",
+   "mandatory_depends_on": "enable_tool_store",
+   "description": "Lent equipment stays in your stock, in this warehouse."
+  },
+  {
+   "fieldname": "loan_days",
+   "fieldtype": "Int",
+   "label": "Due Back After (Days)",
+   "default": "7",
+   "non_negative": 1,
+   "depends_on": "enable_tool_store"
+  },
+  {
+   "fieldname": "connected_section",
+   "fieldtype": "Section Break",
+   "label": "Connected"
+  },
+  {
+   "fieldname": "enable_offline_scan",
+   "fieldtype": "Check",
+   "label": "Enable Offline Scanning",
+   "default": "0",
+   "description": "WMS Scan keeps put-aways, tote moves and counts while there is no network, and sends them afterwards."
+  },
+  {
+   "fieldname": "enable_channels",
+   "fieldtype": "Check",
+   "label": "Enable Sales Channels",
+   "default": "0",
+   "description": "Orders from Shopify and others become Sales Orders, and the shop is told the free stock. Set each one up as a Sales Channel."
+  },
+  {
+   "fieldname": "column_break_connected",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_whatsapp",
+   "fieldtype": "Check",
+   "label": "Enable Ask on WhatsApp",
+   "default": "0",
+   "depends_on": "is_default",
+   "description": "“Where is item X?” is answered with quantity and location. Needs your own WhatsApp Business account."
+  },
+  {
+   "fieldname": "whatsapp_people",
+   "fieldtype": "Table",
+   "label": "Who May Ask",
+   "options": "WMS WhatsApp User",
+   "depends_on": "eval:doc.is_default && doc.enable_whatsapp"
+  },
+  {
+   "fieldname": "whatsapp_phone_id",
+   "fieldtype": "Data",
+   "label": "Phone Number ID",
+   "depends_on": "eval:doc.is_default && doc.enable_whatsapp",
+   "description": "From the WhatsApp page of your app at Meta."
+  },
+  {
+   "fieldname": "whatsapp_token",
+   "fieldtype": "Password",
+   "label": "Access Token",
+   "depends_on": "eval:doc.is_default && doc.enable_whatsapp"
+  },
+  {
+   "fieldname": "whatsapp_app_secret",
+   "fieldtype": "Password",
+   "label": "App Secret",
+   "depends_on": "eval:doc.is_default && doc.enable_whatsapp",
+   "description": "Messages without the right signature are refused."
+  },
+  {
+   "fieldname": "whatsapp_verify_token",
+   "fieldtype": "Password",
+   "label": "Verify Token",
+   "depends_on": "eval:doc.is_default && doc.enable_whatsapp",
+   "description": "Make one up, and enter the same one at Meta. The webhook address is /api/method/warehouse_management.api.whatsapp.webhook"
+  },
+  {
+   "fieldname": "whatsapp_api_version",
+   "fieldtype": "Data",
+   "label": "Graph API Version",
+   "default": "v27.0",
+   "depends_on": "eval:doc.is_default && doc.enable_whatsapp"
+  },
+  {
+   "fieldname": "reports_section",
+   "fieldtype": "Section Break",
+   "label": "Reports for the Owner"
+  },
+  {
+   "fieldname": "enable_space_cost",
+   "fieldtype": "Check",
+   "label": "Enable Cost of Space",
+   "default": "0",
+   "description": "What the space of each item costs, against what it earned."
+  },
+  {
+   "fieldname": "rent_per_area",
+   "fieldtype": "Currency",
+   "label": "Rent per Square Metre a Month",
+   "non_negative": 1,
+   "depends_on": "eval:doc.enable_space_cost || doc.enable_space_rent"
+  },
+  {
+   "fieldname": "bay_area",
+   "fieldtype": "Float",
+   "label": "Bay Size Without Measurements (m²)",
+   "default": "1.5",
+   "non_negative": 1,
+   "depends_on": "eval:doc.enable_space_cost || doc.enable_space_rent",
+   "description": "Used for a slot without a length and breadth."
+  },
+  {
+   "fieldname": "enable_space_rent",
+   "fieldtype": "Check",
+   "label": "Enable Space to Rent",
+   "default": "0"
+  },
+  {
+   "fieldname": "rent_out_per_area",
+   "fieldtype": "Currency",
+   "label": "Rent to Ask per Square Metre",
+   "non_negative": 1,
+   "depends_on": "enable_space_rent",
+   "description": "Left empty: the rent you pay."
+  },
+  {
+   "fieldname": "rent_smallest_area",
+   "fieldtype": "Float",
+   "label": "Smallest Area to Show (m²)",
+   "non_negative": 1,
+   "depends_on": "enable_space_rent"
+  },
+  {
+   "fieldname": "enable_forecast",
+   "fieldtype": "Check",
+   "label": "Enable When Will We Be Full",
+   "default": "0"
+  },
+  {
+   "fieldname": "forecast_days",
+   "fieldtype": "Int",
+   "label": "Based on the Last (Days)",
+   "default": "90",
+   "non_negative": 1,
+   "depends_on": "enable_forecast"
+  },
+  {
+   "fieldname": "forecast_warn",
+   "fieldtype": "Percent",
+   "label": "Almost Full From (%)",
+   "default": "85",
+   "depends_on": "enable_forecast"
+  },
+  {
+   "fieldname": "column_break_reports",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_slotting",
+   "fieldtype": "Check",
+   "label": "Enable Slotting Suggestions",
+   "default": "0",
+   "description": "Busy items that stand far from Walk Starts At, with a nearer level for each."
+  },
+  {
+   "fieldname": "enable_scorecard",
+   "fieldtype": "Check",
+   "label": "Enable Supplier and Transporter Scorecard",
+   "default": "0"
+  },
+  {
+   "fieldname": "scorecard_late_days",
+   "fieldtype": "Int",
+   "label": "Late After (Days)",
+   "default": "0",
+   "non_negative": 1,
+   "depends_on": "enable_scorecard"
+  },
+  {
+   "fieldname": "enable_bank_report",
+   "fieldtype": "Check",
+   "label": "Enable Bank and Insurance Report",
+   "default": "0",
+   "description": "A dated PDF with stock value by zone and a map. The button is on the map."
+  },
+  {
+   "fieldname": "bank_disclaimer",
+   "fieldtype": "Small Text",
+   "label": "Disclaimer",
+   "default": "This report shows what the stock system recorded at the time above. It is not a certified valuation.",
+   "depends_on": "enable_bank_report"
   },
   {
    "fieldname": "replenishment_section",
@@ -718,7 +1385,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-24 21:00:00.000000",
+ "modified": "2026-12-25 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",

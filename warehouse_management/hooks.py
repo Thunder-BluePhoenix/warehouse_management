@@ -58,6 +58,7 @@ doctype_js = {
 	"Warehouse": "public/js/warehouse.js",
 	"Purchase Receipt": "public/js/damage.js",
 	"Gate Entry": "public/js/damage.js",
+	"Delivery Trip": "public/js/delivery_trip.js",
 }
 doctype_list_js = {"Sales Order": "public/js/sales_order_list.js"}
 
@@ -182,7 +183,13 @@ after_install = (
 # Scheduled Tasks
 # ---------------
 
-scheduler_events = {"cron": {"* * * * *": ["warehouse_management.holds.expire_holds"]}}
+scheduler_events = {
+	"cron": {
+		"* * * * *": ["warehouse_management.holds.expire_holds"],
+		"*/10 * * * *": ["warehouse_management.api.channels.push_all"],
+	},
+	"monthly_long": ["warehouse_management.api.insights.email_health"],
+}
 
 # scheduler_events = {
 # 	"all": [
@@ -301,5 +308,7 @@ doc_events = {
 		dt: {"before_submit": "warehouse_management.warehouse_rules.validate_storage_rules"}
 		for dt in ("Stock Entry", "Purchase Receipt", "Purchase Invoice", "Stock Reconciliation")
 	},
+	"Delivery Note": {"before_submit": "warehouse_management.api.quarantine.guard"},
+	"Sales Invoice": {"before_submit": "warehouse_management.api.quarantine.guard"},
 	"Stock Ledger Entry": {"on_submit": "warehouse_management.warehouse_rules.queue_viewer_refresh"},
 }

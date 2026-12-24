@@ -61,6 +61,18 @@ function lvTag(lv) {
 // store.colors = {level: [index in store.legend, text]}; a higher index needs more attention
 const hexInt = h => parseInt(h.slice(1), 16);
 const byFill = () => !store.colorBy || store.colorBy === 'Fill';
+const SPOT = 'Best spot', SPACE_API = 'warehouse_management.api.space.';  // the spots found for one item glow like a view
+// Lists filled by the server: {rows:[{title, text, warehouse, floor, slot, move, args, bad}], note, none, act, legend, levels, path}.
+// `ask` is a form over the list; its answers go along as arguments. The levels glow while the list is open.
+const PANELS = {
+  route:{label:'🚶 Walking route', api:'route.get_route'},
+  quarantine:{label:'🔬 Waiting for inspection', api:'quarantine.get_waiting'},
+  danger:{label:'🧯 Danger check', api:'danger.get_danger'},
+  replay:{label:'🕰 Warehouse replay', api:'replay.get_day', slide:'days_back'},
+  fit:{label:'📐 Will it fit?', api:'fit.get_fit', ask:[['purchase_order','Purchase Order',{}], ['item_code','or an item',{}], ['qty','Quantity',{type:'number', step:'any', min:0}]]},
+  docks:{label:'🚚 Dock appointments', api:'docks.get_appointments'},
+};
+const LISTS = {...Object.fromEntries(Object.entries(PANELS).map(([k,p])=>[k, p.label.slice(p.label.indexOf(' ')+1)])), problems:'Open problems', owners:'Zone owners', spots:'Find the best spot', bookings:'Booked levels', tidy:'Tidy-up plan'};
 function lvPaint(lv) {  // {on: coloured at all, hex}
   if (byFill()) return {on:lvHasStock(lv), hex:FCH(lvFill(lv))};
   const c = store.colors[lv.wh];
@@ -75,6 +87,9 @@ function lvNote(lv) { const c = !byFill() && store.colors[lv.wh]; return c ? c[1
 // ── problem pins and zone owners (WMS Settings > Features; api/problems.py, api/owners.py) ──
 const PROBLEMS_API = 'warehouse_management.api.problems.', WALL_API = 'warehouse_management.api.wall.';
 const pinsAt = (...whs) => store.problems.filter(p=>whs.includes(p.location));
+const panelIs = key => store.listOpen===key && store.panel && store.panel.key===key;
+const safetyPoints = () => panelIs('danger') ? store.panel.rows.filter(r=>r.point) : [];
+const walkPath = () => panelIs('route') && store.panel.path || [];
 function openId() { return store.mapMode ? store.mapRoot : store.curGrp && store.curGrp.id; }
 function ownerOf(lv) {  // the area this level belongs to, with its person
   const o=store.owners, a=o && o.level_area[lv.wh];
@@ -271,6 +286,8 @@ const CSS = `
 .wt-pb-fix{margin-top:6px;height:26px;padding:0 10px;border-radius:5px;border:1px solid #16a34a;background:none;color:#16a34a;font-size:11px;font-weight:700;cursor:pointer}
 .wt-im-pb{margin-bottom:10px;color:#4a5568}
 .wt-own{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;font-size:12px;color:var(--wt-text);background:var(--wt-card);border:1px solid var(--wt-cb);border-radius:7px;padding:8px 10px;margin-bottom:7px;font-family:inherit}
+.wt-list-f{display:grid;gap:8px;margin-bottom:12px;font-size:12px}.wt-list-f label{display:grid;gap:3px}
+.wt-list-f input,.wt-list-f select{height:32px;padding:0 8px;border:1px solid var(--wt-border);border-radius:6px;background:var(--wt-card);color:var(--wt-text);font:inherit}
 button.wt-own{cursor:pointer}button.wt-own:hover{border-color:var(--wt-accent)}
 .wt-own.none{border-style:dashed}
 .wt-own-bad i{font-style:normal;font-size:10px;font-weight:700;color:#fff;background:#b45309;border-radius:4px;padding:1px 6px;margin:2px 4px 0 0;display:inline-block}
@@ -360,6 +377,7 @@ button.wt-own{cursor:pointer}button.wt-own:hover{border-color:var(--wt-accent)}
 .wt-map-edit-btn{background:rgba(245,158,11,.16)!important;color:#fbbf24!important;border:1px solid rgba(245,158,11,.45)!important;border-radius:6px;height:26px;padding:0 10px}
 .wt-t-empty{padding:14px 10px;font-size:11px;color:var(--wt-text3)}  /* only the list scrolls; the buttons below stay put */
 .wt-sb-foot{margin-top:auto;flex-shrink:0;padding:8px 10px;border-top:1px solid rgba(255,255,255,.06);background:var(--wt-sb)}
+.wt-sb-tools{max-height:40%;overflow-y:auto;overscroll-behavior:contain}  /* the warehouses stay in sight however many features are on */
 a.wt-sb-btn{text-decoration:none;box-sizing:border-box}.wt-sb-btn+.wt-sb-btn{margin-top:6px}
 .wt-sb-btn{width:100%;height:28px;border-radius:6px;border:1px solid rgba(59,130,246,.4);background:rgba(59,130,246,.1);color:#60a5fa;font-size:10px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px;line-height:1}
 .wt-sb-btn:hover{background:rgba(59,130,246,.2)}
@@ -890,9 +908,16 @@ const store = reactive({
   mvDrag: null,      // the item being dragged: {it, slot, lv, x, y, over: {slot, lv} | null}
   mv: null,          // the Move dialog: {it, slot, lv, target, qty, batch, serials, info, error, saving}
   canReport: false,  // may this user report a problem
+  canBook: false,    // may this user book a level
+  spot: {item:'', qty:1, rows:null, busy:false},  // Find the best spot
+  plans: {},         // {floor: {url, width, x, y}}: its drawing, under the racks
+  bookings: [], bookLv: null, bookFor: '', bookHours: '',  // booked levels, and the one about to be booked
+  tidy: null,        // {moves, freed}
+  glow: null,        // {name, at}: what is coloured by a list instead of a view
+  panel: null, panelArgs: {}, panelBusy: false,  // the list the server filled, and what was asked
   problems: [],      // open problems of what is on screen (get_problems)
   owners: null,      // {areas, level_area} of what is on screen (get_owners)
-  listOpen: null,    // the list over the map: 'problems' | 'owners'
+  listOpen: null,    // the list over the map, one of LISTS
   wall: null,        // the live wall screen: {floors, at, title, moves, alerts, picks, moves_today, error}
   profiles: {},      // every WMS Settings by name: {labels, bay_fill, views, view_default, health, moves, problems, …}
   colorBy: null, legend: [], colors: {},  // Colour by; null until the first floor picks its settings' default
@@ -1065,9 +1090,23 @@ class ThreeEngine {
     if (!this.rootGrp) return;
     (this.pins||[]).forEach(sp=>{ this.rootGrp.remove(sp); sp.material.map.dispose(); sp.material.dispose(); });
     this.pins=[];
-    if (!store.problems.length) return;
+    if (this.path) { this.rootGrp.remove(this.path); this.path.geometry.dispose(); this.path.material.dispose(); this.path=null; }
+    const points=safetyPoints(), walk=walkPath();
+    if (!store.problems.length && !points.length && walk.length<2) return;
     this.rootGrp.updateWorldMatrix(true, true);
-    const all=Object.values(this.meshMap), done=new Set();
+    const all=Object.values(this.meshMap), done=new Set(), THREE=window.THREE;
+    const spot=wh=>all.find(x=>x.lv.wh===wh) || all.filter(x=>x.slot.wh===wh).pop();
+    points.forEach(p=>{
+      const d=spot(p.warehouse); if (!d) return;
+      const sp=this.label(p.title, .024, '#86efac'); sp.material.sizeAttenuation=false;
+      this.rootGrp.worldToLocal(d.proxy.getWorldPosition(sp.position)); sp.position.y+=.9;
+      this.rootGrp.add(sp); this.pins.push(sp);
+    });
+    const stops=walk.map(spot).filter(Boolean).map(d=>{ const v=this.rootGrp.worldToLocal(d.proxy.getWorldPosition(new THREE.Vector3())); v.y=.15; return v; });
+    if (stops.length>1) {
+      this.path=new THREE.Line(new THREE.BufferGeometry().setFromPoints(stops), new THREE.LineBasicMaterial({color:0x22c55e, depthTest:false}));
+      this.path.renderOrder=5; this.rootGrp.add(this.path);
+    }
     store.problems.forEach(p=>{
       const d=all.find(x=>x.lv.wh===p.location) || all.filter(x=>x.slot.wh===p.location).pop();
       if (!d || done.has(p.location)) return;
@@ -1332,6 +1371,12 @@ class ThreeEngine {
       if (n.type==='Floor') {
         const fl=new THREE.Group(); fl.scale.setScalar(n._scale||1); fl.position.set(.5*(n._scale||1), 0, .5*(n._scale||1));
         content.add(fl);
+        const pl=store.plans[n.id];
+        if (pl) new THREE.TextureLoader().load(pl.url, t=>{  // the drawing of the floor, under its racks
+          const w=pl.width, d=w*t.image.height/t.image.width;
+          const sheet=new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({map:t, transparent:true, opacity:.7}));
+          sheet.rotation.x=-Math.PI/2; sheet.position.set(pl.x+w/2, y+.03, pl.y+d/2); fl.add(sheet);
+        });
         const parking=n.render_mode==='Parking';
         this._mats=this._mats||{};
         this._mats.baseMat=new THREE.MeshStandardMaterial({color:store.isDark?0x1a2235:0xdde3ef,roughness:.8,metalness:.25});
@@ -1857,6 +1902,7 @@ const actions = {
         store.canView = !!(access && access.can_view);
         store.canMove = !!(access && access.can_move);
         store.canReport = !!(access && access.can_report);
+        store.canBook = !!(access && access.can_book);
         store.profiles = (access && access.profiles) || {};
         store.defaultWs = access && access.default;
       } catch(e) {
@@ -1925,6 +1971,8 @@ const actions = {
   // colours for what is open; back to Fill when its settings do not offer the chosen view
   async loadColors(warehouse, ws) {
     const p = prof(ws), views = p.views || [];
+    if (store.glow && store.colorBy===store.glow.name && warehouse===store.glow.at) return;  // what was found keeps glowing
+    store.glow=null;
     if (store.colorBy===null) store.colorBy = p.view_default || 'Fill';
     if (store.colorBy!=='Fill' && !views.includes(store.colorBy)) store.colorBy = 'Fill';
     const seq = ++colorSeq, view = store.colorBy;
@@ -1942,7 +1990,10 @@ const actions = {
   async loadExtras(warehouse, ws, keepOwners=false) {
     const p=prof(ws), live=()=>openId()===warehouse;
     if (!keepOwners) { store.problems=[]; store.owners=null; }
-    if (!p.problems && store.listOpen==='problems' || !p.owners && store.listOpen==='owners') store.listOpen=null;
+    if (!keepOwners) { store.plans={}; store.bookings=[]; store.tidy=null; store.bookLv=null; }
+    if (store.listOpen && !(PANELS[store.listOpen] ? (p.panels||[]).includes(store.listOpen) : p[store.listOpen])) store.listOpen=null;
+    if (!keepOwners) store.panelArgs={};
+    if (PANELS[store.listOpen]) actions.loadPanel(); else store.panel=null;
     const load=async (on, method, put)=>{
       if (!on) return;
       try { const d=await apiCall(method, {warehouse}); if (live()) put(d); }
@@ -1951,9 +2002,63 @@ const actions = {
     await Promise.all([
       load(p.problems, PROBLEMS_API+'get_problems', d=>{ store.problems=d||[]; if (store.curView==='3d') engine.drawPins(); }),
       load(p.owners && (!keepOwners || store.listOpen==='owners'), 'warehouse_management.api.owners.get_owners', d=>{ store.owners=d; }),
+      load(p.plans && !keepOwners, 'warehouse_management.api.warehouse_3d.get_plans', d=>{ store.plans=d||{}; if (store.curView==='3d' && Object.keys(store.plans).length) redraw(true); }),
+      load(p.bookings, SPACE_API+'get_bookings', d=>{ store.bookings=d||[]; }),
+      load(p.tidy && store.listOpen==='tidy', SPACE_API+'get_tidy_plan', d=>{ store.tidy=d; }),
     ]);
   },
   reloadExtras() { const id=openId(); return id && actions.loadExtras(id, curWs(), true); },
+
+  // colour the map by what a list found, until another view is chosen
+  glowUp(name, legend, levels) {
+    colorSeq++;  // a view still on its way must not paint over it
+    store.glow={name, at:openId()}; store.legend=legend; store.colors=levels; store.colorBy=name;
+    if (store.curView==='3d') redraw(true);
+  },
+  async loadPanel(args) {
+    const key=store.listOpen, P=PANELS[key], at=openId();
+    if (args) store.panelArgs=args;
+    store.panelBusy=true;
+    try {
+      const d=await apiCall('warehouse_management.api.'+P.api, {warehouse:at, ...store.panelArgs});
+      if (store.listOpen!==key || openId()!==at) return;
+      store.panel={key, ...d};
+      if (d.levels) actions.glowUp(LISTS[key], d.legend, d.levels);
+      else if (store.curView==='3d') engine.drawPins();
+    } catch(e) { store.panel=null; notify(e.message||'Could not open the list', 'red'); }
+    finally { store.panelBusy=false; }
+  },
+
+  // ── space: best spot, bookings, tidy-up ──
+  async findSpots() {
+    const s=store.spot, at=openId();
+    s.busy=true; s.rows=null;
+    try {
+      const rows=await apiCall(SPACE_API+'get_best_spots', {warehouse:at, item_code:s.item.trim(), qty:s.qty});
+      s.rows=rows; s.at=at;
+      actions.glowUp(SPOT, [{color:'#22d3ee', label:'Best spot'}, {color:'#0e7490', label:'Also good'}],
+        Object.fromEntries(rows.map((r,i)=>[r.warehouse, [i?1:0, (i+1)+'. '+r.text]])));
+    } catch(e) { notify(e.message||'Could not look for a spot', 'red'); }
+    finally { s.busy=false; }
+  },
+  askBook(lv) { store.bookLv=lv; store.bookFor=''; store.bookHours=''; if (store.listOpen!=='bookings') actions.openList('bookings'); },
+  async doBook() {
+    try {
+      await apiCall(SPACE_API+'book', {levels:store.bookLv.wh, booked_for:store.bookFor, hours:store.bookHours||0});
+      notify('Booked '+shortWh(store.bookLv.wh)); store.bookLv=null;
+    } catch(e) { notify(e.message||'Could not book it', 'red'); }
+    actions.reloadExtras();
+  },
+  async endBooking(b, arrived) {
+    try { await apiCall(SPACE_API+'end_booking', {name:b.name, arrived:arrived?1:0}); notify(arrived?'Marked as arrived':'Released'); }
+    catch(e) { notify(e.message||'Could not save', 'red'); }
+    actions.reloadExtras();
+  },
+  async tidyMove(m) {
+    let at=actions.findLevel(m.source);
+    if (!at) { await actions.goToHit({floor:m.floor, slot:m.slot, warehouse:m.source}); at=actions.findLevel(m.source); }
+    if (at) actions.openMove({c:m.item_code, n:m.item_name}, at.slot, at.lv, m.target||'');
+  },
 
   reportProblem(location) {
     if (!window.frappe) { window.location.href='/app/wms-scan?task=problem&location='+encodeURIComponent(location); return; }
@@ -2672,6 +2777,7 @@ const actions = {
       // a warning from the server stays on screen
       if (store.toast===toast) notify(done);
       await actions.refreshLevels([mv.lv.wh, mv.target]);
+      if (store.listOpen==='tidy') actions.reloadExtras();
     } catch(e) { mv.error=e.message||'The move was not posted'; }
     finally { mv.saving=false; }
   },
@@ -2899,7 +3005,7 @@ const Sidebar = defineComponent({
       return id && prof(curWs()).health ? '/app/wms-health?warehouse='+encodeURIComponent(id) : null;
     });
     const has = computed(()=>openId() ? prof(curWs()) : {});
-    return { store, actions, grip, startResize, health, has, openId };
+    return {PANELS,  store, actions, grip, startResize, health, has, openId };
   },
   template: `
     <div>
@@ -2912,10 +3018,17 @@ const Sidebar = defineComponent({
           <TreeNode v-for="r in store.treeRoots" :key="r.id" :node="r" :depth="0"/>
           <div v-if="!store.treeRoots.length" class="wt-t-empty">No warehouses to show</div>
         </div>
-        <div class="wt-sb-foot" v-if="health || has.problems || has.owners || has.wall">
+        <div class="wt-sb-foot wt-sb-tools" v-if="health || has.problems || has.owners || has.wall || has.spots || has.bookings || has.tidy || has.bank || (has.panels||[]).length || has.trial || (has.reports||[]).length">
           <a v-if="health" class="wt-sb-btn" :href="health">✚ Health Check</a>
           <button v-if="has.problems" class="wt-sb-btn" @click="actions.openList('problems')">⚠ Open problems{{store.problems.length?' ('+store.problems.length+')':''}}</button>
           <button v-if="has.owners" class="wt-sb-btn" @click="actions.openList('owners')">👤 Zone owners</button>
+          <button v-if="has.spots" class="wt-sb-btn" @click="actions.openList('spots')">✨ Find the best spot</button>
+          <button v-if="has.bookings" class="wt-sb-btn" @click="actions.openList('bookings')">🎟 Booked levels{{store.bookings.length?' ('+store.bookings.length+')':''}}</button>
+          <button v-if="has.tidy" class="wt-sb-btn" @click="actions.openList('tidy')">🧹 Tidy-up plan</button>
+          <button v-for="p in has.panels||[]" :key="p" class="wt-sb-btn" @click="actions.openList(p)">{{PANELS[p].label}}</button>
+          <a v-if="has.trial" class="wt-sb-btn" target="_blank" :href="'/app/layout-trial/new'+(store.curGrp && !store.mapMode ? '?floor='+encodeURIComponent(store.curGrp.id) : '')">🧪 Layout trial</a>
+          <a v-for="r in has.reports||[]" :key="r" class="wt-sb-btn" :href="'/app/query-report/'+encodeURIComponent(r)+'?warehouse='+encodeURIComponent(openId())">📊 {{r}}</a>
+          <a v-if="has.bank" class="wt-sb-btn" target="_blank" :href="'/api/method/warehouse_management.api.planning.get_bank_report?warehouse='+encodeURIComponent(openId())">🏦 Bank and insurance report</a>
           <a v-if="has.wall" class="wt-sb-btn" target="_blank" :href="'/warehouse-3d?wall='+encodeURIComponent(openId())">📺 Live wall screen</a>
         </div>
         <div class="wt-sb-foot" v-if="store.canEdit">
@@ -3044,7 +3157,7 @@ const TopBar = defineComponent({
 // what the colours mean, and the switch between the views WMS Settings offers here
 const ColorBy = defineComponent({
   name: 'ColorBy',
-  setup(){ return {store, actions, views: computed(()=>prof(curWs()).views || [])}; },
+  setup(){ return {store, actions, views: computed(()=>[...(prof(curWs()).views || []), ...(store.glow && store.colorBy===store.glow.name ? [store.glow.name] : [])])}; },
   template: `
     <label v-if="views.length" class="wt-colorby">Colour by
       <select :value="store.colorBy" @change="actions.setColorBy($event.target.value)">
@@ -3134,17 +3247,76 @@ const Problems = defineComponent({
 const ListPanel = defineComponent({
   name: 'ListPanel',
   components: {Problems},
-  setup(){ return {store, actions}; },
+  setup(){
+    // the colours and the walk belong to their list: they go when it closes
+    watch(()=>store.listOpen, (now, was)=>{ if (PANELS[was] && store.glow && store.glow.name===LISTS[was]) actions.setColorBy('Fill'); });
+    const dayBack=n=>{ const d=new Date(); d.setDate(d.getDate()-n); return n ? d.toLocaleDateString(undefined, {weekday:'short', day:'numeric', month:'short', year:'numeric'}) : 'Today'; };
+    return {store, actions, LISTS, PANELS, ask: reactive({}), back: ref(0), dayBack, fmt, shortWh, prof, curWs, day:(d)=>new Date(d.replace(' ','T')).toLocaleString(undefined, {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'})};
+  },
   template: `
-    <div v-if="store.listOpen" id="wt-list" role="dialog" :aria-label="store.listOpen==='problems'?'Open problems':'Zone owners'">
-      <div class="wt-list-hd"><b>{{store.listOpen==='problems' ? 'Open problems' : 'Zone owners'}}</b>
+    <div v-if="store.listOpen" id="wt-list" role="dialog" :aria-label="LISTS[store.listOpen]">
+      <div class="wt-list-hd"><b>{{LISTS[store.listOpen]}}</b>
         <button @click="store.listOpen=null" aria-label="Close">✕</button></div>
       <template v-if="store.listOpen==='problems'">
         <Problems :rows="store.problems" where="1"/>
         <div v-if="!store.problems.length" class="wt-pb-meta">Nothing is reported here.</div>
         <button v-if="store.canReport" class="wt-cfg-btn" @click="actions.reportProblem(store.mapMode?store.mapRoot:store.curGrp.id)">⚠ Report a problem</button>
       </template>
-      <template v-else-if="store.owners">
+      <template v-else-if="store.listOpen==='spots'">
+        <form class="wt-list-f" @submit.prevent="actions.findSpots()">
+          <label>Item code<input v-model="store.spot.item" required autocomplete="off"></label>
+          <label>Quantity<input type="number" step="any" min="0" inputmode="decimal" v-model="store.spot.qty" required></label>
+          <button class="wt-cfg-btn" :disabled="store.spot.busy">{{store.spot.busy?'Looking…':'Light up the best spots'}}</button>
+        </form>
+        <button v-for="(r,i) in store.spot.rows||[]" :key="r.warehouse" class="wt-own" @click="actions.goToHit(r)"><b>{{i+1}}. {{shortWh(r.warehouse)}}</b><span class="wt-pb-meta">{{r.text}}</span></button>
+        <div v-if="store.spot.rows && !store.spot.rows.length" class="wt-pb-meta">No {{l('Level')}} here has room for it.</div>
+      </template>
+      <template v-else-if="store.listOpen==='bookings'">
+        <form v-if="store.bookLv" class="wt-list-f" @submit.prevent="actions.doBook()">
+          <b>Book {{shortWh(store.bookLv.wh)}}</b>
+          <label>For<input v-model="store.bookFor" placeholder="A delivery, an order or a supplier" required></label>
+          <label>Hours<input type="number" min="0" step="any" v-model="store.bookHours" placeholder="As in WMS Settings"></label>
+          <button class="wt-cfg-btn">Book it</button>
+        </form>
+        <div v-for="b in store.bookings" :key="b.name" class="wt-own">
+          <b>{{b.booked_for || b.item_code || 'Booked'}}</b>
+          <button class="wt-pb-where" @click="actions.goToHit({floor:b.floor, slot:b.slot, warehouse:b.location})">{{shortWh(b.location)}}</button>
+          <span class="wt-pb-meta">until {{day(b.until)}} · {{b.by}}</span>
+          <div v-if="store.canBook"><button class="wt-pb-fix" @click="actions.endBooking(b, true)">✓ Arrived</button> <button class="wt-pb-fix" @click="actions.endBooking(b)">Release</button></div>
+        </div>
+        <div v-if="!store.bookings.length" class="wt-pb-meta">Nothing is booked. Click a {{l('Level')}} on the map, then Book.</div>
+      </template>
+      <template v-else-if="PANELS[store.listOpen]">
+        <form v-if="PANELS[store.listOpen].ask" class="wt-list-f" @submit.prevent="actions.loadPanel({...ask})">
+          <label v-for="[f, label, more] in PANELS[store.listOpen].ask" :key="f">{{label}}<input v-model="ask[f]" v-bind="more" autocomplete="off"></label>
+          <button class="wt-cfg-btn" :disabled="store.panelBusy">{{store.panelBusy?'Looking…':'Show'}}</button>
+        </form>
+        <label v-if="PANELS[store.listOpen].slide" class="wt-list-f">{{dayBack(back)}}
+          <input type="range" dir="rtl" min="0" :max="prof(curWs()).replay_days" v-model.number="back" :aria-label="'Days back'" @change="actions.loadPanel({[PANELS[store.listOpen].slide]:back})"></label>
+        <template v-if="store.panel && store.panel.key===store.listOpen">
+          <button v-if="Object.keys(store.panelArgs).length && !PANELS[store.listOpen].ask && !PANELS[store.listOpen].slide" class="wt-pb-fix" @click="actions.loadPanel({})">‹ Back</button>
+          <p v-if="store.panel.note" class="wt-pb-meta">{{store.panel.note}}</p>
+          <div v-for="(r,i) in store.panel.rows" :key="i" class="wt-own">
+            <b>{{r.title}}</b><span v-if="r.text" class="wt-pb-meta">{{r.text}}</span>
+            <span v-if="r.bad" class="wt-own-bad"><i>Needs attention</i></span>
+            <div><button v-if="r.warehouse" class="wt-pb-fix" @click="actions.goToHit(r)">Show</button>
+              <button v-if="r.args" class="wt-pb-fix" @click="actions.loadPanel(r.args)">Open</button>
+              <button v-if="r.move && store.canMove && prof(curWs()).moves" class="wt-pb-fix" @click="actions.tidyMove({...r.move, source:r.warehouse, floor:r.floor, slot:r.slot})">{{store.panel.act||'Move'}}</button>
+              <a v-if="r.link" class="wt-pb-fix" target="_blank" :href="r.link">Open</a></div>
+          </div>
+          <div v-if="!store.panel.rows.length" class="wt-pb-meta">{{store.panel.none}}</div>
+          <a v-if="store.panel.new" class="wt-cfg-btn" target="_blank" :href="'/app/'+store.panel.new.toLowerCase().replaceAll(' ','-')+'/new'">+ {{store.panel.new}}</a>
+        </template>
+      </template>
+      <template v-else-if="store.listOpen==='tidy' && store.tidy">
+        <p v-if="store.tidy.moves.length" class="wt-pb-meta">{{store.tidy.moves.length}} move{{store.tidy.moves.length>1?'s':''}}, and you get {{store.tidy.freed.length}} empty {{l('Level', store.tidy.freed.length!==1)}} back.</p>
+        <div v-else class="wt-pb-meta">Nothing to tidy: no half-used {{l('Level')}} fits into another.</div>
+        <div v-for="(m,i) in store.tidy.moves" :key="i" class="wt-own">
+          <b>{{fmt(m.qty)}} {{m.uom}} {{m.item_name}}</b><span>{{shortWh(m.source)}} → {{shortWh(m.target)}}</span>
+          <div><button class="wt-pb-fix" @click="actions.goToHit({floor:m.floor, slot:m.slot, warehouse:m.source})">Show</button> <button v-if="store.canMove && prof(curWs()).moves" class="wt-pb-fix" @click="actions.tidyMove(m)">Move</button></div>
+        </div>
+      </template>
+      <template v-else-if="store.listOpen==='owners' && store.owners">
         <component :is="a.warehouse?'button':'div'" v-for="a in store.owners.areas" :key="a.warehouse||''" :class="['wt-own', a.warehouse?'':'none']" @click="a.warehouse && actions.openArea(a)">
           <b>{{a.label || 'No one is responsible'}}</b><span v-if="a.person">👤 {{a.person}}</span>
           <span class="wt-pb-meta">{{a.levels}} {{l('Level', a.levels!==1)}}<template v-if="a.used!=null"> · {{Math.round(a.used/a.levels*100)}}% in use</template></span>
@@ -3213,6 +3385,7 @@ const DetailPanel = defineComponent({
         <div class="wt-dp-sub">{{zoneLabel(d.slot)}}{{d.lv.wh}} · {{fillText(d.lv)}}<span v-if="d.lv.bay_type"> · {{d.lv.bay_type}} bay</span><span v-if="d.lv.area"> · area {{fmt(d.lv.area)}}</span></div>
         <div v-if="lvNote(d.lv)" class="wt-dp-sub">{{store.colorBy}}: <b>{{lvNote(d.lv)}}</b></div>
         <div v-if="ownerOf(d.lv)" class="wt-dp-sub">👤 Responsible: <b>{{ownerOf(d.lv).person}}</b></div>
+        <div v-for="b in store.bookings.filter(b=>b.location===d.lv.wh)" :key="b.name" class="wt-dp-sub">🎟 Booked for <b>{{b.booked_for || b.item_code}}</b></div>
         <Problems :rows="pinsAt(d.lv.wh, d.slot.wh)"/>
         <template v-if="d.lv.totes?.length">
           <div v-if="!moves" class="wt-dp-sub">🧺 {{d.lv.totes.length}} tote{{d.lv.totes.length>1?'s':''}}: {{d.lv.totes.join(', ')}}</div>
@@ -3289,6 +3462,7 @@ const DetailPanel = defineComponent({
           </div>
         </div>
 
+        <button v-if="store.canBook && prof(d.slot.ws).bookings && !store.bookings.some(b=>b.location===d.lv.wh)" class="wt-cfg-btn" style="background:#0e7490" @click="actions.askBook(d.lv)">🎟 Book this {{l('Level', 0, d.slot.ws)}}</button>
         <button v-if="store.canReport && prof(d.slot.ws).problems" class="wt-cfg-btn" style="background:#b45309" @click="actions.reportProblem(d.lv.wh)">⚠ Report a problem</button>
         <button v-if="store.canEdit" class="wt-cfg-btn" @click="actions.openCfg(d.slot.wh)">⚙ Configure stack {{l('Level', 1, d.slot.ws)}}</button>
         <button v-if="store.canEdit" class="wt-cfg-btn" style="background:#475569" @click="actions.syncPutaway(d.slot.wh)"
@@ -4076,7 +4250,7 @@ const View2D = defineComponent({
     const slotByWh = computed(()=> lay.value ? Object.fromEntries(Object.values(lay.value.src.slots).flat().map(sl=>[sl.wh, sl])) : {});
     const planSvg = computed(()=>{
       if (!lay.value) return '';
-      const pinned=new Set(store.problems.map(p=>p.slot));
+      const pinned=new Set(store.problems.map(p=>p.slot)), points=safetyPoints(), walk=walkPath();
       const out=[], kids=lay.value.kids, R=lay.value.root, px=1/(ppm.value||10);  // px: one screen pixel in metres
       const g=gridStep.value, G=g*5, ext=Math.max(R._w, R._d);
       out.push(`<defs><pattern id="wt-pg" width="${g}" height="${g}" patternUnits="userSpaceOnUse"><path d="M${g} 0H0V${g}" fill="none" class="wt-p-grid" stroke-width="${px}"/></pattern>`
@@ -4107,6 +4281,7 @@ const View2D = defineComponent({
         if (n.type==='Floor') {
           const s=n._scale||1;
           out.push(`<g transform="translate(${.5*s},${.5*s}) scale(${s})">`);
+          const pl=store.plans[n.id]; if (pl) out.push(`<image href="${escHtml(pl.url)}" x="${pl.x}" y="${pl.y}" width="${pl.width}" opacity=".6" pointer-events="none"/>`);
           (n._slots||[]).forEach(sl=>{
             const p=n._layout.places[sl.wh], clr=toneClr(toneOf(stats([sl]))), dim=hits.value && !hits.value.has(sl.wh);
             const lvs=sl.levels||[], showLv=lvs.length>0;  // every bay shows its levels; their names wait until readable
@@ -4126,8 +4301,12 @@ const View2D = defineComponent({
             }
             if (bfs>.1 && readable(bfs*s, 8)) out.push(`<text class="wt-p-bayname" x="${p.x+p.w/2}" y="${showLv?p.y+p.d*.1+bfs*.35:p.y+p.d/2+bfs*.35}" font-size="${bfs}" text-anchor="middle">${escHtml(bn)}</text>`);
             if (pinned.has(sl.wh)) { const c=Math.min(p.w, p.d)*.16; out.push(`<g pointer-events="none"><circle cx="${p.x+p.w-c}" cy="${p.y+c}" r="${c}" fill="#f59e0b"/><text x="${p.x+p.w-c}" y="${p.y+c*1.5}" font-size="${c*1.5}" font-weight="800" fill="#1c1917" text-anchor="middle">!</text></g>`); }
+            const pt=points.filter(q=>q.slot===sl.wh || q.warehouse===sl.wh);
+            if (pt.length) { const c=Math.min(p.w, p.d)*.16; out.push(`<g><title>${escHtml(pt.map(q=>q.title).join(', '))}</title><circle cx="${p.x+c}" cy="${p.y+c}" r="${c}" fill="#16a34a"/><text x="${p.x+c}" y="${p.y+c*1.5}" font-size="${c*1.5}" font-weight="800" fill="#fff" text-anchor="middle">${escHtml(pt[0].title[0])}</text></g>`); }
             out.push('</g>');
           });
+          const stops=walk.map(wh=>(n._slots||[]).find(sl=>(sl.levels||[]).some(lv=>lv.wh===wh))).filter(Boolean).map(sl=>{ const p=n._layout.places[sl.wh]; return `${p.x+p.w/2},${p.y+p.d/2}`; });
+          if (stops.length>1) out.push(`<polyline points="${stops.join(' ')}" fill="none" stroke="#22c55e" stroke-width="${3*px/s}" stroke-linejoin="round" pointer-events="none"/>`);
           out.push('</g>');
         } else ks.forEach(k=>draw(k, depth+1));
         out.push('</g></g>');

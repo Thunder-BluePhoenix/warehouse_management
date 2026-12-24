@@ -1,0 +1,28 @@
+<style>
+	body { font-family: Arial, sans-serif; font-size: 11pt; color: #111; }
+	h1 { font-size: 18pt; margin: 0 0 4pt; } h2 { font-size: 12pt; margin: 18pt 0 6pt; }
+	.muted { color: #555; font-size: 9.5pt; } table { width: 100%; border-collapse: collapse; margin-top: 12pt; }
+	th, td { border-bottom: 1px solid #ccc; padding: 5pt; text-align: left; } .num { text-align: right; }
+	tr.total td { font-weight: bold; border-top: 2px solid #111; } .map { page-break-inside: avoid; }
+	.key span { display: inline-block; width: 10pt; height: 10pt; }
+</style>
+<h1>{{ _("Stock Report") }}</h1>
+<div>{{ company | e }}, {{ warehouse | e }}</div>
+<div class="muted">{{ _("Made on {0} by {1}").format(frappe.utils.format_datetime(at), by | e) }}</div>
+<table>
+	<tr><th>{{ _("Zone") }}</th><th class="num">{{ _("Levels in Use") }}</th><th class="num">{{ _("Items") }}</th><th class="num">{{ _("Stock Value") }}</th></tr>
+	{% for r in rows %}
+	<tr><td>{{ r.label | e }}</td><td class="num">{{ r.used }} / {{ r.levels }}</td><td class="num">{{ r["items"] | length }}</td><td class="num">{{ frappe.utils.fmt_money(r.value, currency=currency) }}</td></tr>
+	{% endfor %}
+	<tr class="total"><td colspan="3">{{ _("Total") }}</td><td class="num">{{ frappe.utils.fmt_money(total, currency=currency) }}</td></tr>
+</table>
+{% for m in maps %}
+<div class="map">
+	<h2>{{ m.label | e }}</h2>
+	<svg xmlns="http://www.w3.org/2000/svg" width="{{ m.width }}" height="{{ m.height }}">
+		{% for s in m.slots %}<rect x="{{ s.x }}" y="{{ s.y }}" width="{{ s.size }}" height="{{ s.size }}" fill="{{ s.color }}" stroke="#64748b" stroke-width="0.5"/>{% endfor %}
+	</svg>
+</div>
+{% endfor %}
+<p class="muted key">{{ _("Each square is one rack bay. The darker it is, the higher the value of its stock; grey is empty.") }}</p>
+<p>{{ disclaimer | e }}</p>

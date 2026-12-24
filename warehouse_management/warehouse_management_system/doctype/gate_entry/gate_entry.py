@@ -6,6 +6,8 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt
 
+from warehouse_management.api.docks import follow_gate
+
 
 class GateEntry(Document):
 	"""Goods or vehicles entering or leaving through the gate. Submitting posts the matching Stock Entry
@@ -62,7 +64,9 @@ class GateEntry(Document):
 		entry.insert()
 		entry.submit()
 		self.db_set("stock_entry", entry.name)
+		follow_gate(self, arrived=True)
 
 	def on_cancel(self):
 		if self.stock_entry and frappe.db.get_value("Stock Entry", self.stock_entry, "docstatus") == 1:
 			frappe.get_doc("Stock Entry", self.stock_entry).cancel()
+		follow_gate(self, arrived=False)

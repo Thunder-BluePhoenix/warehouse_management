@@ -149,6 +149,25 @@ def _layout(company):
 		enable_damage_photos=1,
 		enable_zone_owners=1,
 		enable_wall_screen=1,
+		enable_sellable_view=1,
+		enable_best_spot=1,
+		enable_bookings=1,
+		enable_tidy_up=1,
+		enable_danger_check=1,
+		enable_walking_route=1,
+		enable_task_queue=1,
+		enable_replay=1,
+		enable_layout_trial=1,
+		enable_fit_check=1,
+		enable_dock_appointments=1,
+		enable_loading_plan=1,
+		enable_client_stock=1,
+		enable_space_cost=1,
+		enable_space_rent=1,
+		enable_forecast=1,
+		enable_slotting=1,
+		enable_scorecard=1,
+		enable_bank_report=1,
 	).insert()
 
 	def make(name, role, parent):
@@ -166,6 +185,8 @@ def _layout(company):
 	hall = make("Rack Hall", "Floor", building.name)
 	plan = _location_plan("A-C", 3, 5, "{bay}{tier}{row:02d}", "{bay}-{row:02d}")
 	_create_locations(hall.name, company, plan, "Nos", 100)
+	settings.update({"rent_per_area": 400, "rent_out_per_area": 600, "route_start": _level("A-01")})
+	settings.save()  # what the owner reports count with
 	heavy = frappe.get_doc("Warehouse", _level("B101"))
 	heavy.update({"wt_max_weight_kg": 500, "wt_weight_limit_action": "Warn"})
 	heavy.save()
@@ -323,6 +344,9 @@ def remove_demo():
 		frappe.db.delete("Packing Slip", {"name": ["in", slips or [""]]})
 		for problem in frappe.get_all("Warehouse Problem", {"company": COMPANY}, pluck="name"):
 			frappe.delete_doc("Warehouse Problem", problem)  # with its photos and assignments
+		places = frappe.get_all("Warehouse", {"company": COMPANY}, pluck="name")
+		for doctype, field in (("Warehouse Task", "location"), ("Safety Point", "beside")):  # nor do these
+			frappe.db.delete(doctype, {field: ["in", places or [""]]})
 		create_transaction_deletion_record(COMPANY)
 		frappe.db.delete(
 			"Storage Bin Movement", {"storage_bin": ["in", totes or [""]]}

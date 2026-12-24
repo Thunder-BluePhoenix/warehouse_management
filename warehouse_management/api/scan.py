@@ -7,7 +7,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, now_datetime
 
 from warehouse_management.api.warehouse_3d import _locate, _require_view_permission
 from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import settings_for
@@ -82,10 +82,16 @@ def resolve(code: str):
 			**_item_info(serial.item_code),
 		}
 
-	batch = frappe.db.get_value("Batch", code, ["name", "item"], as_dict=True)
+	batch = frappe.db.get_value("Batch", code, ["name", "item", "expiry_date"], as_dict=True)
 	if batch:
 		frappe.has_permission("Batch", "read", batch.name, throw=True)
-		return {"kind": "batch", "code": batch.name, "batch_no": batch.name, **_item_info(batch.item)}
+		return {
+			"kind": "batch",
+			"code": batch.name,
+			"batch_no": batch.name,
+			"expiry_date": batch.expiry_date,
+			**_item_info(batch.item),
+		}
 
 	item_code = frappe.db.get_value("Item Barcode", {"barcode": code}, "parent")
 	if not item_code and frappe.db.exists("Item", code):
@@ -142,13 +148,28 @@ def suggest_putaway(item_code: str, qty: float = 1):
 	_require_view_permission()
 	from erpnext.stock.utils import get_stock_balance
 
+	from warehouse_management.api.space import booked
+
 	qty = flt(qty) or 1
-	for rule in frappe.get_list(
+	mine = frappe.get_all(
+		"Level Booking",
+		{"item_code": item_code, "status": "Booked", "until": [">", now_datetime()]},
+		pluck="location",
+		order_by="until",
+	)
+	for level in booked(mine):
+		if frappe.has_permission("Warehouse", "read", level):
+			return {"code": level, "label": level, "reason": _("Booked for it")}
+	rules = frappe.get_list(
 		"Putaway Rule",
 		filters={"item_code": item_code, "disable": 0},
 		fields=["warehouse", "stock_capacity"],
 		order_by="priority asc",
-	):
+	)
+	taken = booked([r.warehouse for r in rules])
+	for rule in rules:
+		if rule.warehouse in taken:
+			continue
 		if flt(rule.stock_capacity) - flt(get_stock_balance(item_code, rule.warehouse)) >= qty:
 			return {"code": rule.warehouse, "label": rule.warehouse, "reason": _("Putaway Rule")}
 
@@ -190,7 +211,8 @@ def putaway(source_warehouse: str, lines: str | list):
 	return {"stock_entry": post_transfer(source_warehouse, lines, _("Put-away (WMS Scan)"))}
 
 
-def post_transfer(source_warehouse, lines, remarks):
+def post_transfer(source_warehouse, lines, remarks, to=None):
+	"""`to`: one warehouse for every line that need not be a storage level, instead of each line's target."""
 	if not lines:
 		frappe.throw(_("Nothing to put away."))
 	company = frappe.db.get_value("Warehouse", source_warehouse, "company")
@@ -203,7 +225,7 @@ def post_transfer(source_warehouse, lines, remarks):
 			"item_code": line["item_code"],
 			"qty": flt(line.get("qty")) or 1,
 			"s_warehouse": source_warehouse,
-			"t_warehouse": _target_warehouse(line["target"], company),
+			"t_warehouse": to or _target_warehouse(line["target"], company),
 		}
 		if line.get("serial_no") or line.get("batch_no"):
 			row.update(
@@ -306,6 +328,16 @@ def get_pick(pick_list: str):
 			}
 		)
 	rows.sort(key=lambda x: x.pop("_order"))
+	first, metres = next((r["level"] for r in rows if r["level"]), None), None
+	settings = settings_for(first)
+	if first and cint(settings.get("enable_walking_route")):
+		from warehouse_management.api.route import order
+
+		# from where the picker is: what is done keeps its place at the top
+		todo = [r for r in rows if r["picked"] < r["qty"] and r["level"]]
+		walk, metres = order([r["level"] for r in todo], settings.route_start, settings.route_end)
+		at = {lv: i for i, lv in enumerate(walk)}
+		rows.sort(key=lambda r: at.get(r["level"], -1) if r in todo else -1)
 	orders = len({r["sales_order"] for r in rows if r["sales_order"]})
 	if orders > 1 and wave_enabled(doc.parent_warehouse or doc.locations[0].warehouse):
 		rows = _merge_orders(rows)
@@ -315,6 +347,7 @@ def get_pick(pick_list: str):
 		"purpose": doc.purpose,
 		"orders": orders,
 		"emails_customer": _emails_customer(doc),
+		"metres": metres,
 		"rows": rows,
 	}
 
