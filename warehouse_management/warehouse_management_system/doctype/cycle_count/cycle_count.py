@@ -7,10 +7,18 @@ from frappe.model.document import Document
 from frappe.utils import flt, get_datetime, now_datetime
 
 from warehouse_management.api.warehouse_3d import totes_at
+from warehouse_management.warehouse_rules import floor_of, queue_floor_refresh
 
 
 def _serials(text):
 	return [s.strip() for s in (text or "").splitlines() if s.strip()]
+
+
+def differs(row):
+	"""A counted row that does not match what was expected, in quantity or in which serial nos."""
+	return bool(
+		flt(row.variance) or sorted(_serials(row.counted_serials)) != sorted(_serials(row.expected_serials))
+	)
 
 
 class CycleCount(Document):
@@ -37,6 +45,9 @@ class CycleCount(Document):
 			}
 			if any(old.get(r.name) != (flt(r.counted_qty), r.counted_serials or "") for r in self.items):
 				frappe.throw(_("This count is waiting for approval. Reject it to recount."))
+
+	def on_update(self):
+		queue_floor_refresh(floor_of(self.location))  # the map's Count Progress view follows the counting
 
 	# ── expected stock ─────────────────────────────────────
 
@@ -151,11 +162,7 @@ class CycleCount(Document):
 
 	def on_submit(self):
 		self.db_set({"status": "Approved", "approved_by": frappe.session.user})
-		changed = [
-			r
-			for r in self.items
-			if flt(r.variance) or sorted(_serials(r.counted_serials)) != sorted(_serials(r.expected_serials))
-		]
+		changed = [r for r in self.items if differs(r)]
 		if changed:
 			self.db_set("stock_reconciliation", self._post_reconciliation(changed))
 

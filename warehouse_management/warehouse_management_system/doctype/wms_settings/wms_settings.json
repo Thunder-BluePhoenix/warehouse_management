@@ -44,6 +44,7 @@
   "enable_traffic_view",
   "enable_idle_view",
   "enable_expiry_view",
+  "enable_count_view",
   "health_section",
   "enable_health_check",
   "column_break_health",
@@ -52,6 +53,7 @@
   "idle_days",
   "expiry_days",
   "traffic_days",
+  "count_progress_days",
   "column_break_limits",
   "safety_heavy_kg",
   "safety_high_level",
@@ -67,8 +69,37 @@
   "history_roles",
   "map_moves_section",
   "enable_map_moves",
+  "count_suggestions_section",
+  "enable_count_suggestions",
+  "suggested_counts",
+  "scan_to_see_section",
+  "enable_scan_to_see",
+  "scan_to_see_view",
+  "problem_pins_section",
+  "enable_problem_pins",
+  "enable_damage_photos",
+  "problem_types",
+  "column_break_problems",
+  "problem_assignee",
+  "problem_due_days",
+  "zone_owners_section",
+  "enable_zone_owners",
+  "column_break_owners",
+  "owner_show_fill",
+  "owner_show_counts",
+  "owner_show_overfull",
+  "owner_show_problems",
+  "wall_section",
+  "enable_wall_screen",
+  "wall_seconds",
+  "column_break_wall",
+  "wall_show_problems",
+  "wall_show_overfull",
+  "wall_show_expiry",
+  "wall_show_refills",
   "demo_section",
-  "enable_demo_warehouse"
+  "enable_demo_warehouse",
+  "enable_practice_mode"
  ],
  "fields": [
   {
@@ -263,7 +294,7 @@
    "fieldname": "color_by_default",
    "fieldtype": "Select",
    "label": "Colour the Map By",
-   "options": "Fill\nStock Value\nSafety\nTraffic\nIdle Stock\nExpiry",
+   "options": "Fill\nStock Value\nSafety\nTraffic\nIdle Stock\nExpiry\nCount Progress",
    "default": "Fill",
    "depends_on": "eval:doc.enable_color_by",
    "description": "What the map opens with. Used only if that view is enabled."
@@ -311,6 +342,14 @@
    "depends_on": "eval:doc.enable_color_by"
   },
   {
+   "default": "0",
+   "depends_on": "eval:doc.enable_color_by",
+   "description": "Levels turn green as they are counted. Differences show in red, only to users who may approve a Cycle Count.",
+   "fieldname": "enable_count_view",
+   "fieldtype": "Check",
+   "label": "Enable Count Progress"
+  },
+  {
    "fieldname": "health_section",
    "fieldtype": "Section Break",
    "label": "Warehouse Health Check"
@@ -332,14 +371,14 @@
    "label": "Count Every (Days)",
    "default": "90",
    "non_negative": 1,
-   "depends_on": "eval:doc.enable_health_check",
+   "depends_on": "eval:doc.enable_health_check || doc.enable_count_suggestions || (doc.enable_zone_owners && doc.owner_show_counts)",
    "description": "A location with stock is listed when its last approved Cycle Count is older than this."
   },
   {
    "fieldname": "limits_section",
    "fieldtype": "Section Break",
    "label": "Limits and Access",
-   "depends_on": "eval:doc.enable_color_by || doc.enable_health_check"
+   "depends_on": "eval:doc.enable_color_by || doc.enable_health_check || doc.enable_count_suggestions || doc.enable_wall_screen"
   },
   {
    "fieldname": "idle_days",
@@ -355,7 +394,7 @@
    "label": "Expiry Warning (Days)",
    "default": "30",
    "non_negative": 1,
-   "depends_on": "eval:doc.enable_expiry_view || doc.enable_health_check"
+   "depends_on": "eval:doc.enable_expiry_view || doc.enable_health_check || (doc.enable_wall_screen && doc.wall_show_expiry)"
   },
   {
    "fieldname": "traffic_days",
@@ -363,7 +402,16 @@
    "label": "Traffic Period (Days)",
    "default": "30",
    "non_negative": 1,
-   "depends_on": "eval:doc.enable_traffic_view"
+   "depends_on": "eval:doc.enable_traffic_view || doc.enable_count_suggestions"
+  },
+  {
+   "default": "7",
+   "depends_on": "eval:doc.enable_count_view",
+   "description": "A level counted within these days shows as counted.",
+   "fieldname": "count_progress_days",
+   "fieldtype": "Int",
+   "label": "Count Progress Period (Days)",
+   "non_negative": 1
   },
   {
    "fieldname": "column_break_limits",
@@ -458,15 +506,199 @@
   },
   {
    "default": "0",
-   "description": "Drag an item from one level to another on the 3D map or the 2D view. A confirmed move is posted as a Material Transfer. Only stock that is not promised to an order, a pick or a hold can be moved, by users who may submit Stock Entries.",
+   "description": "Drag an item from one level to another on the 3D map or the 2D view. A confirmed move is posted as a Material Transfer. Only stock that is not promised to an order, a pick or a hold can be moved, by users who may submit Stock Entries. A whole tote can be dragged too; it is recorded as a Storage Bin Movement.",
    "fieldname": "enable_map_moves",
    "fieldtype": "Check",
    "label": "Enable Moving Items on the Map"
   },
   {
+   "fieldname": "count_suggestions_section",
+   "fieldtype": "Section Break",
+   "label": "Suggested Counts"
+  },
+  {
+   "default": "0",
+   "description": "The Count task in WMS Scan lists which levels to count next. A level is due after Count Every (Days); a busy one, or one whose last count did not match, three times as often.",
+   "fieldname": "enable_count_suggestions",
+   "fieldtype": "Check",
+   "label": "Enable Suggested Counts"
+  },
+  {
+   "default": "10",
+   "depends_on": "eval:doc.enable_count_suggestions",
+   "fieldname": "suggested_counts",
+   "fieldtype": "Int",
+   "label": "Levels to Suggest",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "scan_to_see_section",
+   "fieldtype": "Section Break",
+   "label": "Scan to See"
+  },
+  {
+   "default": "0",
+   "description": "Adds the Show on the map task to WMS Scan: scan a rack label, a tote or a serial no and the map opens there.",
+   "fieldname": "enable_scan_to_see",
+   "fieldtype": "Check",
+   "label": "Enable Scan to See"
+  },
+  {
+   "default": "3D",
+   "depends_on": "eval:doc.enable_scan_to_see",
+   "fieldname": "scan_to_see_view",
+   "fieldtype": "Select",
+   "label": "Open the Map In",
+   "options": "3D\n2D"
+  },
+  {
+   "fieldname": "problem_pins_section",
+   "fieldtype": "Section Break",
+   "label": "Problem Pins and Damage Photos"
+  },
+  {
+   "fieldname": "enable_problem_pins",
+   "fieldtype": "Check",
+   "label": "Enable Problem Pins",
+   "default": "0",
+   "description": "Report a broken rack, a leak or a blocked aisle with photos, from WMS Scan or the map. It shows as a pin on the map until it is fixed."
+  },
+  {
+   "fieldname": "enable_damage_photos",
+   "fieldtype": "Check",
+   "label": "Enable Damage Photos",
+   "default": "0",
+   "description": "Report damaged goods with photos from a Purchase Receipt or a Gate Entry, as proof for a claim."
+  },
+  {
+   "fieldname": "problem_types",
+   "fieldtype": "Small Text",
+   "label": "Problem Types",
+   "default": "Broken rack\nLeak\nDamaged goods\nBlocked aisle\nOther",
+   "description": "One per line.",
+   "depends_on": "eval:doc.enable_problem_pins || doc.enable_damage_photos"
+  },
+  {
+   "fieldname": "column_break_problems",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "problem_assignee",
+   "fieldtype": "Link",
+   "label": "Assign Problems To",
+   "options": "User",
+   "ignore_user_permissions": 1,
+   "description": "When nobody is chosen in the report. With Zone Owners on, the person responsible for the place comes first.",
+   "depends_on": "eval:doc.enable_problem_pins || doc.enable_damage_photos"
+  },
+  {
+   "fieldname": "problem_due_days",
+   "fieldtype": "Int",
+   "label": "Fix Within (Days)",
+   "default": "3",
+   "description": "A problem that is open longer is shown as overdue.",
+   "depends_on": "eval:doc.enable_problem_pins || doc.enable_damage_photos"
+  },
+  {
+   "fieldname": "zone_owners_section",
+   "fieldtype": "Section Break",
+   "label": "Zone Owners"
+  },
+  {
+   "fieldname": "enable_zone_owners",
+   "fieldtype": "Check",
+   "label": "Enable Zone Owners",
+   "default": "0",
+   "description": "The map shows who is responsible for each area and how it is doing. Set the Responsible Person on the Warehouse: a building, floor, zone or slot. It counts for everything under it."
+  },
+  {
+   "fieldname": "column_break_owners",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "owner_show_fill",
+   "fieldtype": "Check",
+   "label": "Show Levels in Use",
+   "default": "1",
+   "depends_on": "eval:doc.enable_zone_owners"
+  },
+  {
+   "fieldname": "owner_show_counts",
+   "fieldtype": "Check",
+   "label": "Show Levels Not Counted in Time",
+   "default": "1",
+   "description": "Uses Count Every (Days).",
+   "depends_on": "eval:doc.enable_zone_owners"
+  },
+  {
+   "fieldname": "owner_show_overfull",
+   "fieldtype": "Check",
+   "label": "Show Overfull Levels",
+   "default": "1",
+   "depends_on": "eval:doc.enable_zone_owners"
+  },
+  {
+   "fieldname": "owner_show_problems",
+   "fieldtype": "Check",
+   "label": "Show Open Problems",
+   "default": "1",
+   "depends_on": "eval:doc.enable_zone_owners && doc.enable_problem_pins"
+  },
+  {
+   "fieldname": "wall_section",
+   "fieldtype": "Section Break",
+   "label": "Live Wall Screen"
+  },
+  {
+   "fieldname": "enable_wall_screen",
+   "fieldtype": "Check",
+   "label": "Enable Live Wall Screen",
+   "default": "0",
+   "description": "A full-screen map for a TV: levels light up as goods move, floor after floor. Open it from the map; it shows the floors of the building or floor you opened it from."
+  },
+  {
+   "fieldname": "wall_seconds",
+   "fieldtype": "Int",
+   "label": "Seconds per Floor",
+   "default": "30",
+   "depends_on": "eval:doc.enable_wall_screen"
+  },
+  {
+   "fieldname": "column_break_wall",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "wall_show_problems",
+   "fieldtype": "Check",
+   "label": "Show Open Problems on the Wall",
+   "default": "1",
+   "depends_on": "eval:doc.enable_wall_screen && doc.enable_problem_pins"
+  },
+  {
+   "fieldname": "wall_show_overfull",
+   "fieldtype": "Check",
+   "label": "Show Overfull Levels on the Wall",
+   "default": "1",
+   "depends_on": "eval:doc.enable_wall_screen"
+  },
+  {
+   "fieldname": "wall_show_expiry",
+   "fieldtype": "Check",
+   "label": "Show Expiring Batches on the Wall",
+   "default": "1",
+   "depends_on": "eval:doc.enable_wall_screen"
+  },
+  {
+   "fieldname": "wall_show_refills",
+   "fieldtype": "Check",
+   "label": "Show Refills on the Wall",
+   "default": "1",
+   "depends_on": "eval:doc.enable_wall_screen && doc.enable_replenishment"
+  },
+  {
    "fieldname": "demo_section",
    "fieldtype": "Section Break",
-   "label": "Demo Warehouse"
+   "label": "Demo Warehouse and Practice Mode"
   },
   {
    "fieldname": "enable_demo_warehouse",
@@ -474,11 +706,19 @@
    "label": "Enable Demo Warehouse",
    "default": "0",
    "description": "Adds buttons here to create and remove a sample warehouse. It lives in its own company, WMS Demo, so your stock and accounts are not touched."
+  },
+  {
+   "fieldname": "enable_practice_mode",
+   "fieldtype": "Check",
+   "label": "Enable Practice Mode",
+   "default": "0",
+   "description": "New staff learn WMS Scan on the demo warehouse: it shows what to scan next and refuses real stock. Tick it in the default WMS Settings and create the demo warehouse.",
+   "depends_on": "eval:doc.is_default"
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-24 16:30:00.000000",
+ "modified": "2026-12-24 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",

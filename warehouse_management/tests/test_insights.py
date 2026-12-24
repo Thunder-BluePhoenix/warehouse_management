@@ -1,7 +1,7 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from warehouse_management.api import demo, history, insights, refill, scan, wave
+from warehouse_management.api import demo, history, insights, owners, practice, problems, refill, scan, wave
 from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import settings_for
 
 
@@ -122,6 +122,39 @@ class TestInsights(IntegrationTestCase):
 		self.assertEqual((story[0]["what"], story[0]["qty"], story[-1]["what"]), ("Picked", 8, "Received"))
 		self.test_remove_leaves_nothing()  # with a wave half way
 
+	def test_problems_and_owner(self):
+		self.assertEqual(len(problems.get_problems(self.building)), len(demo.PROBLEMS))
+		(hall,) = owners.get_owners(self.building)["areas"]
+		self.assertEqual((hall["person"], hall["problems"]), ("System Manager", 2))
+
+	def test_practice(self):
+		main = settings_for()
+
+		def switch(on):
+			main.db_set("enable_practice_mode", on)
+			frappe.clear_document_cache("WMS Settings", main.name)
+
+		switch(0)
+		self.assertRaises(frappe.PermissionError, practice.get_practice)
+		switch(1)
+		real = frappe.db.get_value("Item", {"name": ["not like", demo.PREFIX + "%"], "disabled": 0})
+		frappe.set_user(self.user("Stock User"))
+		at = practice.get_practice()
+		for code in (at["item"], at["level"], at["tote"], *at["tote_levels"], at["history_item"]):
+			practice.resolve(code)
+		line = {"item_code": at["item"], "qty": 5, "target": at["level"]}
+		scan.putaway(at["source"], [line])
+		scan.move_tote(at["tote"], at["tote_levels"][0])
+		self.assertIn("<svg", practice.get_qr(at["level"]))
+		if real:
+			scan.resolve(real)
+			self.assertRaises(frappe.ValidationError, practice.resolve, real)
+
+		frappe.set_user("Administrator")
+		pick = practice.start_pick()
+		self.assertEqual(practice.start_pick(), pick)  # the open one, not a second
+		self.assertEqual(scan.get_pick(pick)["orders"], len(demo.ORDERS))
+
 	def test_remove_leaves_nothing(self):
 		frappe.set_user("wms-system-manager@example.com")
 		demo.remove_demo()
@@ -134,6 +167,8 @@ class TestInsights(IntegrationTestCase):
 			"Storage Bin": {"name": ["like", demo.PREFIX + "%"]},
 			"Storage Bin Movement": {"storage_bin": ["like", demo.PREFIX + "%"]},
 			"Refill Rule": {"item_code": ["like", demo.PREFIX + "%"]},
+			"Warehouse Problem": {"company": demo.COMPANY},
+			"ToDo": {"reference_type": "Warehouse Problem", "description": ["like", f"%- {demo.ABBR}%"]},
 			"Customer": {"name": ["like", demo.PREFIX + "%"]},
 			"Sales Order": {"company": demo.COMPANY},
 			"Pick List": {"company": demo.COMPANY},

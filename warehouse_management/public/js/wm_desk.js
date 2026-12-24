@@ -2,6 +2,117 @@
 (function () {
 	const wm = frappe.provide("wm");
 	const API = "warehouse_management.api.warehouse_3d.";
+	const PROBLEMS_API = "warehouse_management.api.problems.";
+
+	// Report a problem at a place ({location}), or damaged goods on a receipt ({location, reference_doctype,
+	// reference_name, items}), with photos. The report is saved first, so a photo that fails never loses it.
+	wm.report_problem = async function (about, after) {
+		const form = await frappe.xcall(PROBLEMS_API + "get_report_form", {
+			location: about.location,
+		});
+		const damage = !!about.reference_name;
+		const dialog = new frappe.ui.Dialog({
+			title: damage
+				? __("Damage on {0}", [about.reference_name])
+				: __("Problem at {0}", [about.location]),
+			fields: [
+				{
+					fieldname: "problem_type",
+					fieldtype: "Select",
+					label: __("What Is Wrong"),
+					options: form.types,
+					default:
+						damage && form.types.includes("Damaged goods")
+							? "Damaged goods"
+							: form.types[0],
+					reqd: 1,
+				},
+				...(damage
+					? [
+							{
+								fieldname: "item_code",
+								fieldtype: "Select",
+								label: __("Item"),
+								options: ["", ...about.items],
+								default: about.items.length === 1 ? about.items[0] : "",
+							},
+					  ]
+					: []),
+				{ fieldname: "photos", fieldtype: "HTML" },
+				{ fieldname: "description", fieldtype: "Small Text", label: __("Note") },
+				{
+					fieldname: "assigned_to",
+					fieldtype: "Link",
+					options: "User",
+					label: __("Who Fixes It"),
+					default: form.assigned_to,
+				},
+			],
+			primary_action_label: __("Report"),
+			async primary_action(values) {
+				dialog.disable_primary_action();
+				let name;
+				try {
+					name = await frappe.xcall(PROBLEMS_API + "report", {
+						...values,
+						location: about.location,
+						reference_doctype: about.reference_doctype,
+						reference_name: about.reference_name,
+					});
+				} finally {
+					dialog.enable_primary_action();
+				}
+				dialog.hide();
+				const failed = await upload_photos(name, $photos[0].files);
+				const link = frappe.utils.get_form_link("Warehouse Problem", name, true);
+				if (failed.length) {
+					frappe.msgprint({
+						title: __("Some photos are missing"),
+						indicator: "orange",
+						message: __("{0} is saved, but without: {1}. Add them on the report.", [
+							link,
+							failed.map(frappe.utils.escape_html).join(", "),
+						]),
+					});
+				} else {
+					frappe.show_alert({
+						message: __("Reported: {0}", [link]),
+						indicator: "green",
+					});
+				}
+				if (after) after(name);
+			},
+		});
+		// jpeg, png and webp only: an iPhone then sends its photos as jpeg, which every browser can show
+		dialog.fields_dict.photos.$wrapper.html(
+			`<div class="form-group"><label class="control-label" for="wm-photos">${__(
+				"Photos"
+			)}</label>
+			<input id="wm-photos" type="file" accept="image/jpeg,image/png,image/webp" multiple></div>`
+		);
+		const $photos = dialog.fields_dict.photos.$wrapper.find("input");
+		dialog.show();
+	};
+
+	// one after the other: a phone on a warehouse network; gives back the names that failed
+	async function upload_photos(name, files) {
+		const failed = [];
+		for (const file of files) {
+			const body = new FormData();
+			body.append("file", file, file.name);
+			body.append("is_private", 1);
+			body.append("optimize", 1);
+			body.append("doctype", "Warehouse Problem");
+			body.append("docname", name);
+			const sent = await fetch("/api/method/upload_file", {
+				method: "POST",
+				headers: { "X-Frappe-CSRF-Token": frappe.csrf_token },
+				body,
+			}).catch(() => null);
+			if (!sent || !sent.ok) failed.push(file.name);
+		}
+		return failed;
+	}
 
 	// Split a storage Level: a new area beside it, what remains of the original, and stock to carry over.
 	wm.split_area = async function (warehouse, after) {

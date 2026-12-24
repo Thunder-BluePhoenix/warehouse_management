@@ -1,4 +1,5 @@
-/* WMS Scan: put away, move totes, refill, pick, sort, pack, count and look up history by scanning. Works with a hardware scanner (types the code and
+/* WMS Scan: put away, move totes, refill, pick, sort, pack, count, look up history, report a problem and open the map by
+   scanning; with a practice mode on demo stock. Works with a hardware scanner (types the code and
    presses Enter) or the phone camera (the scan icon in the input). All the rules run on the server. */
 frappe.pages["wms-scan"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({
@@ -14,6 +15,8 @@ const WMS_API = "warehouse_management.api.scan.";
 const REFILL_API = "warehouse_management.api.refill.";
 const WAVE_API = "warehouse_management.api.wave.";
 const HISTORY_API = "warehouse_management.api.history.";
+const COUNTS_API = "warehouse_management.api.counts.";
+const PRACTICE_API = "warehouse_management.api.practice.";
 
 class WmsScan {
 	constructor(page) {
@@ -21,6 +24,7 @@ class WmsScan {
 		this.reset();
 		this.$body = $(`
 			<div class="wms-scan">
+				<div class="wms-practice"></div>
 				<div class="wms-input"></div>
 				<div class="wms-qty"></div>
 				<div class="wms-prompt"></div>
@@ -42,14 +46,14 @@ class WmsScan {
 			fieldtype: "Link",
 			options: "Warehouse",
 			label: __("From Warehouse"),
-			get_query: () => ({ filters: { is_group: 0, disabled: 0 } }),
+			get_query: () => ({ filters: { is_group: 0, disabled: 0, ...this.demo_only() } }),
 		});
 		this.pick_field = page.add_field({
 			fieldname: "pick_list",
 			fieldtype: "Link",
 			options: "Pick List",
 			label: __("Pick List"),
-			get_query: () => ({ filters: { docstatus: 0 } }),
+			get_query: () => ({ filters: { docstatus: 0, ...this.demo_only() } }),
 			change: () => this.load_pick(),
 		});
 		this.wave_field = page.add_field({
@@ -58,7 +62,12 @@ class WmsScan {
 			options: "Pick List",
 			label: __("Picked Wave"),
 			get_query: () => ({
-				filters: { docstatus: 1, purpose: "Delivery", status: ["!=", "Completed"] },
+				filters: {
+					docstatus: 1,
+					purpose: "Delivery",
+					status: ["!=", "Completed"],
+					...this.demo_only(),
+				},
 			}),
 			change: () => this.load_sort(),
 		});
@@ -67,7 +76,7 @@ class WmsScan {
 			fieldtype: "Link",
 			options: "Delivery Note",
 			label: __("Delivery Note"),
-			get_query: () => ({ filters: { docstatus: 0 } }),
+			get_query: () => ({ filters: { docstatus: 0, ...this.demo_only() } }),
 			change: () => this.load_pack(),
 		});
 		this.count_field = page.add_field({
@@ -75,7 +84,9 @@ class WmsScan {
 			fieldtype: "Link",
 			options: "Cycle Count",
 			label: __("Cycle Count"),
-			get_query: () => ({ filters: { docstatus: 0, status: "Counting" } }),
+			get_query: () => ({
+				filters: { docstatus: 0, status: "Counting", ...this.demo_only() },
+			}),
 			change: () => this.load_count(),
 		});
 
@@ -84,8 +95,8 @@ class WmsScan {
 			fieldtype: "Link",
 			options: "Warehouse",
 			label: __("Area"),
-			get_query: () => ({ filters: { is_group: 1, disabled: 0 } }),
-			change: () => this.load_refill(),
+			get_query: () => ({ filters: { is_group: 1, disabled: 0, ...this.demo_only() } }),
+			change: () => (this.mode === "count" ? this.load_count() : this.load_refill()),
 		});
 
 		this.code = frappe.ui.form.make_control({
@@ -127,13 +138,19 @@ class WmsScan {
 		this.qty.set_value(1);
 		this.qty.$input.on("keydown", (e) => this.qty_key(e));
 
-		frappe.db
-			.get_value("WMS Settings", { is_default: 1 }, "default_putaway_source")
-			.then(({ message }) => {
-				const wh = message && message.default_putaway_source;
-				if (wh && !this.source_field.get_value()) this.source_field.set_value(wh);
-			});
+		this.default_source();
 		this.set_mode("putaway");
+	}
+
+	async default_source() {
+		const { message } = await frappe.db.get_value(
+			"WMS Settings",
+			{ is_default: 1 },
+			"default_putaway_source"
+		);
+		const wh = message && message.default_putaway_source;
+		if (wh && !this.practice && !this.source_field.get_value())
+			this.source_field.set_value(wh);
 	}
 
 	tasks(on = {}) {
@@ -146,17 +163,23 @@ class WmsScan {
 			{ value: "pack", label: __("Pack") },
 			{ value: "count", label: __("Count") },
 			...(on.history ? [{ value: "history", label: __("Where did it go?") }] : []),
+			...(on.see ? [{ value: "see", label: __("Show on the map") }] : []),
+			...(on.problem ? [{ value: "problem", label: __("Report a problem") }] : []),
 		];
 	}
 
 	// Another page can open a task: frappe.route_options = { task: "pick", pick_list }
 	async show() {
-		const { task, pick_list } = frappe.route_options || {};
+		const { task, pick_list, location: place } = frappe.route_options || {};
 		frappe.route_options = null;
 		// they are in the address too: a reload must not reopen a pick that is finished by then
 		if (task) history.replaceState(null, "", location.pathname);
 		await this.load_tasks();
-		if (task) this.open_task(task, pick_list);
+		if (!task) return;
+		if (this.practice) await this.stop_practice(); // what another page asks for is real work
+		if (task !== "problem") return this.open_task(task, pick_list);
+		this.mode_field.set_value(task);
+		if (place) this.report_problem(place);
 	}
 
 	open_task(task, pick_list) {
@@ -166,20 +189,205 @@ class WmsScan {
 
 	// Offered only while some WMS Settings has them enabled; the server checks each warehouse's own
 	async load_tasks() {
-		const count = (field) => frappe.db.count("WMS Settings", { filters: { [field]: 1 } });
+		const count = (field) =>
+			frappe.db.count("WMS Settings", {
+				filters: {
+					[field]: 1,
+					...(field === "enable_practice_mode" ? { is_default: 1 } : {}),
+				},
+			});
 		const flags = {
 			refill: "enable_replenishment",
 			sort: "enable_wave_picking",
 			history: "enable_item_history",
+			see: "enable_scan_to_see",
+			problem: "enable_problem_pins",
+			suggest: "enable_count_suggestions", // part of the Count task
+			practice: "enable_practice_mode", // a switch over every task
 		};
 		const counts = await Promise.all(Object.values(flags).map(count));
 		const on = Object.fromEntries(Object.keys(flags).map((task, i) => [task, counts[i] > 0]));
 		if (JSON.stringify(on) === JSON.stringify(this.on)) return;
 		this.on = on;
+		if (this.practice && !on.practice) await this.stop_practice();
 		const mode = this.mode in on && !on[this.mode] ? "putaway" : this.mode;
 		this.mode_field.df.options = this.tasks(on);
 		this.mode_field.refresh();
 		this.mode_field.set_value(mode);
+		if (this.mode === "count") this.set_mode("count"); // with or without suggestions now
+		this.render();
+	}
+
+	// ── practice: every task on the demo warehouse (api/practice.py) ──
+	async start_practice() {
+		const r = await frappe.call({ method: PRACTICE_API + "get_practice" });
+		this.practice = r.message;
+		this.qr = {};
+		await this.switch_place(this.practice.source, this.practice.building);
+	}
+
+	async stop_practice() {
+		this.practice = null;
+		await this.switch_place("", "");
+		this.default_source();
+	}
+
+	// real work and practice never share a document
+	async switch_place(source, area) {
+		for (const field of [
+			this.pick_field,
+			this.wave_field,
+			this.pack_field,
+			this.count_field,
+			this.area_field,
+			this.source_field,
+		])
+			await field.set_value("");
+		await this.source_field.set_value(source);
+		await this.area_field.set_value(area);
+		this.set_mode(this.mode);
+		this.focus();
+	}
+
+	demo_only() {
+		return this.practice ? { company: this.practice.company } : {};
+	}
+
+	area() {
+		return this.area_field.get_value() || (this.practice && this.practice.building) || null;
+	}
+
+	// the lists offer only demo documents while practising; this is for a name that was typed in
+	async may_open(doctype, name) {
+		if (!this.practice || !name) return true;
+		const { message } = await frappe.db.get_value(doctype, name, "company");
+		if (message && message.company === this.practice.company) return true;
+		this.fail(__("{0} is real work. Stop practising to open it.", [name]));
+		return false;
+	}
+
+	// what to do now, and the code to scan for it (none when a button is next)
+	next_step() {
+		const p = this.practice;
+		if (this.mode === "putaway") {
+			if (this.item) {
+				const to = this.item.suggestion && this.item.suggestion.code;
+				return [__("Take it to this place and scan the rack label."), to || p.level];
+			}
+			if (this.lines.length) return [__("Press Post: the goods are booked onto the rack.")];
+			if (!p.item)
+				return [
+					__("Everything is put away. Make the demo warehouse again to start over."),
+				];
+			return [
+				__("Goods have arrived. Type how many you hold in Qty, then scan them."),
+				p.item,
+			];
+		}
+		if (this.mode === "move") {
+			if (!this.tote) return [__("Pick up a tote: scan its label."), p.tote];
+			return [
+				__("Put it down on this level and scan the rack label."),
+				p.tote_levels.find((l) => l !== this.tote.location),
+			];
+		}
+		if (this.mode === "refill") {
+			const moves = (this.refill && this.refill.moves) || [];
+			if (this.hand)
+				return [__("Bring it to the picking level and scan that."), this.hand.move.target];
+			const here = this.at && moves.find((m) => m.source === this.at.warehouse);
+			if (here)
+				return [__("Take the goods and scan them."), here.batch_no || here.item_code];
+			if (moves.length)
+				return [
+					__("Go to the reserve stock and scan it."),
+					moves[0].tote || moves[0].source,
+				];
+			return [__("No picking level needs a refill.")];
+		}
+		if (this.mode === "pick") {
+			if (!this.pick) return [__("Three customers are waiting."), null, __("Start a Pick")];
+			const next = this.pick.rows.find((r) => r.picked < r.qty);
+			if (!next) return [__("Everything is in the trolley: press Finish Pick.")];
+			if (!this.at || this.at.warehouse !== next.warehouse)
+				return [__("Walk to this place and scan it."), next.tote || next.warehouse];
+			return [
+				__("Type {0} in Qty, then scan the item.", [next.qty - next.picked]),
+				next.batch_no || next.item_code,
+			];
+		}
+		if (this.mode === "sort") {
+			if (!this.sort) return [__("Finish a pick first, then choose it as Picked Wave.")];
+			const next = this.sort.boxes
+				.filter((b) => !b.shipped)
+				.flatMap((b) => b.rows)
+				.find((r) => r.in < r.qty);
+			if (!next) return [__("Everything has its box: press Close Box on each.")];
+			return [__("Take one from the trolley and scan it."), next.batch_no || next.item_code];
+		}
+		if (this.mode === "pack") {
+			if (!this.pack) return [__("Choose the Delivery Note of a pick you finished.")];
+			const next = this.pack.rows.find((r) => r.packed + r.in_package < r.qty);
+			if (!next) return [__("Everything is in: press Close Package.")];
+			return [__("Put it in the box and scan it."), next.item_code];
+		}
+		if (this.mode === "count") {
+			if (!this.count) return [__("Press Start on a level to count it.")];
+			const next = this.count.rows.find((r) => !r.counted);
+			if (!next) return [__("Everything is counted: press Send for Approval.")];
+			if (!this.at || this.at.warehouse !== next.warehouse)
+				return [__("Go to this level and scan it."), next.tote || next.warehouse];
+			return [
+				__("Type how many you count in Qty, then scan the item."),
+				next.batch_no || next.item_code,
+			];
+		}
+		if (this.mode === "history")
+			return [__("Scan an item to see where it has been."), p.history_item];
+		if (this.mode === "see") return [__("Scan a rack label to see it on the map."), p.level];
+		return [__("Scan the place where something is wrong."), p.level];
+	}
+
+	render_practice(esc) {
+		const $box = this.$body.find(".wms-practice").empty().toggleClass("on", !!this.practice);
+		if (!this.practice) {
+			if (!this.on || !this.on.practice) return;
+			$(`<button class="btn btn-xs btn-default">${__("Practise on demo stock")}</button>`)
+				.on("click", () => this.start_practice())
+				.appendTo($box);
+			return;
+		}
+		const [text, code, button] = this.next_step();
+		$box.html(`<div class="wms-qr"></div><div>
+			<b>${__("PRACTICE")}</b> · ${__("demo stock only, nothing real changes")}
+			<div class="wms-step">${text}</div>
+			${code ? `<code>${esc(code)}</code>` : ""}
+			${
+				code || button
+					? `<button class="btn btn-sm btn-primary">${
+							button || __("Scan it for me")
+					  }</button>`
+					: ""
+			}
+			<button class="btn btn-sm btn-default" data-stop>${__("Stop Practising")}</button></div>`);
+		$box.find("[data-stop]").on("click", () => this.stop_practice());
+		$box.find(".btn-primary").on("click", () =>
+			code ? this.scan(code) : this.practice_pick()
+		);
+		if (code) this.show_qr($box.find(".wms-qr"), code);
+	}
+
+	async show_qr($at, code) {
+		if (!this.qr[code]) {
+			const r = await frappe.call({ method: PRACTICE_API + "get_qr", args: { code } });
+			this.qr[code] = r.message;
+		}
+		$at.html(this.qr[code]);
+	}
+
+	async practice_pick() {
+		const r = await frappe.call({ method: PRACTICE_API + "start_pick", freeze: true });
+		this.pick_field.set_value(r.message);
 	}
 
 	reset() {
@@ -189,6 +397,7 @@ class WmsScan {
 		this.at = null; // pick: the level or tote the picker is standing at
 		this.pick = null; // pick: rows from the server
 		this.count = null; // count: rows as a counter sees them (no expected quantities)
+		this.due = null; // count: the levels to count next
 		this.pack = null; // pack: delivery lines and the open package
 		this.refill = null; // refill: the moves to do
 		this.hand = null; // refill: what was taken and waits for its picking level
@@ -206,7 +415,9 @@ class WmsScan {
 		this.wave_field.$wrapper.toggle(mode === "sort");
 		this.count_field.$wrapper.toggle(mode === "count");
 		this.pack_field.$wrapper.toggle(mode === "pack");
-		this.area_field.$wrapper.toggle(mode === "refill");
+		this.area_field.$wrapper.toggle(
+			mode === "refill" || (mode === "count" && !!(this.on && this.on.suggest))
+		);
 		this.page.clear_primary_action();
 		if (mode === "putaway") {
 			this.page.set_primary_action(__("Post"), () => this.post_putaway());
@@ -214,6 +425,7 @@ class WmsScan {
 			this.page.set_primary_action(__("Finish Pick"), () => this.finish_pick());
 			this.load_pick();
 		} else if (mode === "count") {
+			this.page.set_primary_action(__("Send for Approval"), () => this.send_count());
 			this.load_count();
 		} else if (mode === "refill") {
 			this.page.set_primary_action(__("Refresh"), () => this.load_refill());
@@ -311,7 +523,7 @@ class WmsScan {
 				}
 				this.failed = true; // until it went through
 				const r = await frappe.call({
-					method: WMS_API + "resolve",
+					method: (this.practice ? PRACTICE_API : WMS_API) + "resolve",
 					args: { code: this.queue.shift() },
 				});
 				this.failed = false;
@@ -411,7 +623,7 @@ class WmsScan {
 		if (this.mode !== "refill") return;
 		const r = await frappe.call({
 			method: REFILL_API + "get_refills",
-			args: { warehouse: this.area_field.get_value() || null },
+			args: { warehouse: this.area() },
 		});
 		this.refill = r.message;
 		this.render();
@@ -536,6 +748,7 @@ class WmsScan {
 	async load_pick() {
 		const name = this.pick_field.get_value();
 		this.pick = null;
+		if (!(await this.may_open("Pick List", name))) return;
 		if (name) {
 			const r = await frappe.call({
 				method: WMS_API + "get_pick",
@@ -624,6 +837,7 @@ class WmsScan {
 		if (!this.sort || this.sort.name !== name) this.sorted_serials.clear();
 		this.sort = null;
 		this.placed = null;
+		if (!(await this.may_open("Pick List", name))) return;
 		if (name) {
 			const r = await frappe.call({
 				method: WAVE_API + "get_sort",
@@ -735,6 +949,7 @@ class WmsScan {
 	async load_pack() {
 		const name = this.pack_field.get_value();
 		this.pack = null;
+		if (!(await this.may_open("Delivery Note", name))) return;
 		if (name) {
 			const r = await frappe.call({
 				method: WMS_API + "get_pack",
@@ -778,17 +993,84 @@ class WmsScan {
 
 	// ── count ──────────────────────────────────────────
 	async load_count() {
+		if (this.mode !== "count") return;
 		const name = this.count_field.get_value();
 		this.count = null;
+		this.due = null;
+		this.at = null;
+		if (!(await this.may_open("Cycle Count", name))) return;
 		if (name) {
 			const r = await frappe.call({
 				method: WMS_API + "get_count",
 				args: { cycle_count: name },
 			});
 			this.count = r.message;
+		} else if (this.on && this.on.suggest) {
+			const r = await frappe.call({
+				method: COUNTS_API + "suggest_counts",
+				args: { warehouse: this.area() },
+			});
+			if (this.mode !== "count") return;
+			this.due = r.message;
 		}
 		this.render();
 		this.focus();
+	}
+
+	async start_count(location) {
+		const r = await frappe.call({
+			method: COUNTS_API + "start_count",
+			args: { location },
+			freeze: true,
+		});
+		this.count_field.set_value(r.message); // loads it
+	}
+
+	send_count() {
+		if (!this.count) return this.fail(__("Choose the Cycle Count first."));
+		const name = this.count.name;
+		const left = this.count.rows.filter((r) => !r.counted).length;
+		const run = (method) =>
+			frappe.xcall("run_doc_method", { dt: "Cycle Count", dn: name, method });
+		const send = async () => {
+			if (left) await run("mark_uncounted_as_zero");
+			await run("send_for_approval");
+			frappe.show_alert({
+				message: __("{0} waits for approval", [name]),
+				indicator: "green",
+			});
+			frappe.utils.play_sound("submit");
+			this.count_field.set_value("");
+		};
+		const dialog = frappe.confirm(
+			left
+				? __("{0} line(s) were not counted. Record them as zero and send the count?", [
+						left,
+				  ])
+				: __("Send the count for approval?"),
+			send
+		);
+		dialog.confirm_dialog = false; // a stray scan ends with Enter and must not answer Yes
+	}
+
+	// ── show on the map ────────────────────────────────
+	async on_see(s) {
+		const r = await frappe.call({ method: WMS_API + "see", args: { code: s.code } });
+		frappe.route_options = r.message;
+		frappe.set_route("warehouse-3d");
+	}
+
+	// ── report a problem ───────────────────────────────
+	on_problem(s) {
+		const place = ["location", "tote"].includes(s.kind) && s.location;
+		if (!place) return this.fail(__("Scan the rack label, or a tote that stands there."));
+		this.report_problem(place);
+	}
+
+	report_problem(location) {
+		frappe.require("/assets/warehouse_management/js/wm_desk.js", () =>
+			window.wm.report_problem({ location })
+		);
 	}
 
 	async on_count(s) {
@@ -877,6 +1159,30 @@ class WmsScan {
 		return [prompt, (list || `<div class="text-muted">${__("No records yet.")}</div>`) + more];
 	}
 
+	render_due(esc) {
+		if (!this.due) return [__("Choose a Cycle Count"), ""];
+		const { rows, total } = this.due;
+		if (!rows.length) return [__("Nothing is due for counting"), ""];
+		const list = rows
+			.map(
+				(d) => `<div class="wms-row">
+					<div><b>${esc(d.label)}</b>
+					<div class="text-muted">${esc(d.path.join(" › "))}</div>
+					<div class="text-muted">${esc(d.reason)}</div></div>
+					<button class="btn btn-sm btn-default" data-count="${esc(d.location)}"
+						aria-label="${esc(__("Start counting {0}", [d.label]))}">${__("Start")}</button>
+				</div>`
+			)
+			.join("");
+		return [
+			__("Count these first ({0} of {1} due), or choose a Cycle Count", [
+				rows.length,
+				total,
+			]),
+			list,
+		];
+	}
+
 	// ── view ───────────────────────────────────────────
 	render() {
 		const esc = frappe.utils.escape_html;
@@ -914,6 +1220,10 @@ class WmsScan {
 			[prompt, list] = this.render_sort(esc);
 		} else if (this.mode === "history") {
 			[prompt, list] = this.render_history(esc);
+		} else if (this.mode === "see") {
+			prompt = __("Scan a rack label, a tote or a serial no to open the map there");
+		} else if (this.mode === "problem") {
+			prompt = __("Scan the rack label where something is wrong");
 		} else if (this.mode === "pack") {
 			if (!this.pack) {
 				prompt = __("Choose the Delivery Note to pack");
@@ -945,10 +1255,15 @@ class WmsScan {
 			}
 		} else if (this.mode === "count") {
 			if (!this.count) {
-				prompt = __("Choose a Cycle Count");
+				[prompt, list] = this.render_due(esc);
 			} else {
+				const places = new Set(this.count.rows.map((r) => r.warehouse));
 				prompt = this.at
 					? __("At {0}: scan what is there", [`<b>${esc(this.at.label)}</b>`])
+					: places.size === 1
+					? __("Go to {0}, scan it, then everything on it", [
+							`<b>${esc([...places][0])}</b>`,
+					  ])
 					: __("Scan a location or tote, then everything on it");
 				list = this.count.rows
 					.map(
@@ -996,11 +1311,17 @@ class WmsScan {
 				this.render();
 				this.focus();
 			});
-		this.$body.find(".wms-qty").toggle(!["move", "history"].includes(this.mode));
+		this.render_practice(esc);
+		this.$body
+			.find(".wms-qty")
+			.toggle(!["move", "history", "see", "problem"].includes(this.mode));
 		const $list = this.$body.find(".wms-list").html(list);
 		$list
 			.find("[data-close]")
 			.on("click", (e) => this.close_box($(e.currentTarget).attr("data-close")));
+		$list
+			.find("[data-count]")
+			.on("click", (e) => this.start_count($(e.currentTarget).attr("data-count")));
 		$list.find("[data-older]").on("click", async () => {
 			await this.on_history(this.history, this.history.limit * 2);
 			this.render();
@@ -1018,6 +1339,13 @@ class WmsScan {
 			.wms-scan .wms-input input { font-size: 18px; height: 48px; }
 			.wms-scan .wms-qty { max-width: 160px; }
 			.wms-scan .wms-prompt { font-size: 15px; margin: 8px 0 12px; }
+			.wms-scan .wms-practice { margin-bottom: 8px; }
+			.wms-scan .wms-practice.on { display: flex; gap: 14px; align-items: center; padding: 12px; margin-bottom: 12px;
+				border: 2px dashed #d97706; border-radius: 8px; background: rgba(217, 119, 6, .08); }
+			.wms-scan .wms-practice code { font-size: 15px; margin-right: 8px; }
+			.wms-scan .wms-step { font-size: 15px; margin: 4px 0 8px; }
+			.wms-scan .wms-qr:empty { display: none; }
+			.wms-scan .wms-qr svg { display: block; background: #fff; padding: 4px; border-radius: 4px; }
 			.wms-scan .wms-row { display: flex; justify-content: space-between; align-items: center; gap: 8px;
 				padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 8px; margin-bottom: 6px; }
 			.wms-scan .wms-row.next { border-color: var(--primary); }

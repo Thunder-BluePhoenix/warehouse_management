@@ -7,7 +7,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 from warehouse_management.api.warehouse_3d import _locate, _require_view_permission
 from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import settings_for
@@ -94,6 +94,30 @@ def resolve(code: str):
 		return {"kind": "item", "code": item_code, **_item_info(item_code)}
 
 	frappe.throw(_("Nothing found for {0}.").format(frappe.bold(code)), title=_("Unknown code"))
+
+
+@frappe.whitelist()
+def see(code: str):
+	"""Scan to See: the place on the map of a scanned rack label, tote or serial no."""
+	scanned = resolve(code)  # checks the permissions on it
+	if scanned["kind"] in ("item", "batch"):
+		frappe.throw(_("Scan a rack label, a tote or a serial no. An item can be in many places."))
+	level = location_of(scanned["warehouse"]) if scanned.get("warehouse") else None
+	if not level:
+		frappe.throw(_("{0} is not in stock anywhere.").format(scanned["code"]))
+	settings = settings_for(level)
+	if not cint(settings.get("enable_scan_to_see")):
+		frappe.throw(_("Scan to See is not enabled in WMS Settings here."), frappe.PermissionError)
+	frappe.has_permission("Warehouse", "read", level, throw=True)
+	loc = _locate([level])[level]
+	if not loc["floor"] or not loc["slot"]:
+		frappe.throw(_("{0} is not on the warehouse map.").format(level))
+	return {
+		"floor": loc["floor"],
+		"slot": loc["slot"],
+		"level": level,
+		"view": (settings.get("scan_to_see_view") or "3D").lower(),
+	}
 
 
 # ── tote moves ─────────────────────────────────────────────
@@ -546,12 +570,21 @@ def get_count(cycle_count: str):
 	"""Rows as a counter sees them (no expected quantities)."""
 	doc = frappe.get_doc("Cycle Count", cycle_count)
 	doc.check_permission("read")
+	tote_of = {
+		t.warehouse: t.name
+		for t in frappe.get_all(
+			"Storage Bin",
+			{"warehouse": ["in", [r.warehouse for r in doc.items] or [""]]},
+			["name", "warehouse"],
+		)
+	}
 	return {
 		"name": doc.name,
 		"status": doc.status,
 		"rows": [
 			{
 				"warehouse": r.warehouse,
+				"tote": tote_of.get(r.warehouse),
 				"item_code": r.item_code,
 				"batch_no": r.batch_no,
 				"counted": r.counted,

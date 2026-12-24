@@ -114,3 +114,19 @@ class TestMove(WMTestCase):
 			move.move_item(heavy, a.name, b.name, qty=3)
 		move.move_item(heavy, a.name, b.name, qty=2)
 		self.assertEqual(self.on(heavy, b.name), 2)
+
+	def test_a_whole_tote(self):
+		_floor, _slot, (a, b) = self.floor_with_levels("_MV G")
+		part = self.item("_MV Part", weight_per_unit=1, weight_uom="Kg")
+		tote = frappe.get_doc(
+			doctype="Storage Bin", bin_id="_MV-T2", company=self.company, location=a.name
+		).insert()
+		self.receive(part, tote.warehouse, qty=6)
+		move.move_tote(tote.name, a.name, b.name)
+		self.assertEqual(frappe.db.get_value("Storage Bin", tote.name, "location"), b.name)
+		self.assertEqual(self.on(part, tote.warehouse), 6)  # the stock stays in the tote
+		with self.assertRaises(frappe.ValidationError):  # an old map: it does not stand there any more
+			move.move_tote(tote.name, a.name, b.name)
+		self.switch(0, "enable_map_moves")
+		with self.assertRaises(frappe.PermissionError):
+			move.move_tote(tote.name, b.name, a.name)
