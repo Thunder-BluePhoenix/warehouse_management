@@ -34,6 +34,7 @@ def get_history(code: str, limit: int = 50):
 		frappe.throw(_("Scan an item, serial no or batch to see its history."))
 	limit = min(max(cint(limit), 1), MAX_EVENTS)
 	args = {
+		"kind": scanned["kind"],
 		"item": scanned["item_code"],
 		"ref": scanned.get("serial_no") or scanned.get("batch_no"),
 		"rows": 2 * limit + 1,  # a move is two ledger rows
@@ -44,7 +45,7 @@ def get_history(code: str, limit: int = 50):
 	events = _stock_events(ledger, scanned["kind"]) + _tote_events(totes)
 	for part, part_cut in (_picks(scanned["kind"], args), _counts(scanned["kind"], args)):
 		events += part
-		cut = max(filter(None, (cut, part_cut)), default=None)
+		cut = max((c for c in (cut, part_cut) if c), default=None)
 	if cut:  # some source has more: below this time the story would have holes
 		events = [e for e in events if e["at"] > cut]
 	events.sort(key=lambda e: (e["at"], e["order"]), reverse=True)
@@ -218,15 +219,13 @@ def _tote_events(totes):
 
 
 def _picks(kind, args):
-	match = {
-		"item": "",
-		"batch": "AND r.batch_no = %(ref)s",
-		"serial": "AND LOCATE(CONCAT('\n', %(ref)s, '\n'), CONCAT('\n', r.serial_no, '\n')) > 0",
-	}[kind]
 	rows = frappe.db.sql(
-		f"""SELECT p.name, p.creation AS at, r.warehouse, SUM(r.picked_qty) AS qty
+		"""SELECT p.name, p.creation AS at, r.warehouse, SUM(r.picked_qty) AS qty
 		FROM `tabPick List Item` r JOIN `tabPick List` p ON p.name = r.parent
-		WHERE r.item_code = %(item)s AND r.picked_qty > 0 AND p.docstatus = 1 {match}
+		WHERE r.item_code = %(item)s AND r.picked_qty > 0 AND p.docstatus = 1
+			AND (%(kind)s != 'batch' OR r.batch_no = %(ref)s)
+			AND (%(kind)s != 'serial'
+				OR LOCATE(CONCAT('\n', %(ref)s, '\n'), CONCAT('\n', r.serial_no, '\n')) > 0)
 		GROUP BY p.name, r.warehouse ORDER BY p.creation DESC LIMIT %(rows)s""",
 		args,
 		as_dict=True,
@@ -263,15 +262,13 @@ def _picks(kind, args):
 
 def _counts(kind, args):
 	"""Approved counts only: a count that waits for approval is not a fact yet."""
-	match = {
-		"item": "",
-		"batch": "AND r.batch_no = %(ref)s",
-		"serial": "AND LOCATE(CONCAT('\n', %(ref)s, '\n'), CONCAT('\n', r.counted_serials, '\n')) > 0",
-	}[kind]
 	rows = frappe.db.sql(
-		f"""SELECT c.name, c.counted_at AS at, c.counted_by, r.warehouse, SUM(r.counted_qty) AS qty
+		"""SELECT c.name, c.counted_at AS at, c.counted_by, r.warehouse, SUM(r.counted_qty) AS qty
 		FROM `tabCycle Count Item` r JOIN `tabCycle Count` c ON c.name = r.parent
-		WHERE r.item_code = %(item)s AND r.counted = 1 AND c.docstatus = 1 AND c.counted_at IS NOT NULL {match}
+		WHERE r.item_code = %(item)s AND r.counted = 1 AND c.docstatus = 1 AND c.counted_at IS NOT NULL
+			AND (%(kind)s != 'batch' OR r.batch_no = %(ref)s)
+			AND (%(kind)s != 'serial'
+				OR LOCATE(CONCAT('\n', %(ref)s, '\n'), CONCAT('\n', r.counted_serials, '\n')) > 0)
 		GROUP BY c.name, r.warehouse ORDER BY c.counted_at DESC LIMIT %(rows)s""",
 		args,
 		as_dict=True,
@@ -350,7 +347,7 @@ def _name_documents(events):
 		for d in frappe.get_list(
 			doctype,
 			{"name": ["in", names]},
-			["name", *filter(None, [PARTY.get(doctype)])],
+			["name", PARTY[doctype]] if PARTY.get(doctype) else ["name"],
 			limit_page_length=0,
 		):
 			readable[doctype, d.name] = d
