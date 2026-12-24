@@ -1,4 +1,4 @@
-/* WMS Scan: put away, move totes, refill, pick, pack and count by scanning. Works with a hardware scanner (types the code and
+/* WMS Scan: put away, move totes, refill, pick, sort, pack and count by scanning. Works with a hardware scanner (types the code and
    presses Enter) or the phone camera (the scan icon in the input). All the rules run on the server. */
 frappe.pages["wms-scan"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({
@@ -8,10 +8,11 @@ frappe.pages["wms-scan"].on_page_load = function (wrapper) {
 	});
 	wrapper.wms_scan = new WmsScan(page);
 };
-frappe.pages["wms-scan"].on_page_show = (wrapper) => wrapper.wms_scan.load_tasks();
+frappe.pages["wms-scan"].on_page_show = (wrapper) => wrapper.wms_scan.show();
 
 const WMS_API = "warehouse_management.api.scan.";
 const REFILL_API = "warehouse_management.api.refill.";
+const WAVE_API = "warehouse_management.api.wave.";
 
 class WmsScan {
 	constructor(page) {
@@ -49,6 +50,14 @@ class WmsScan {
 			label: __("Pick List"),
 			get_query: () => ({ filters: { docstatus: 0 } }),
 			change: () => this.load_pick(),
+		});
+		this.wave_field = page.add_field({
+			fieldname: "wave",
+			fieldtype: "Link",
+			options: "Pick List",
+			label: __("Picked Wave"),
+			get_query: () => ({ filters: { docstatus: 1, purpose: "Delivery", status: ["!=", "Completed"] } }),
+			change: () => this.load_sort(),
 		});
 		this.pack_field = page.add_field({
 			fieldname: "delivery_note",
@@ -91,19 +100,26 @@ class WmsScan {
 			},
 			render_input: true,
 		});
+		this.queue = []; // scans that came in while an earlier one was still being handled
 		this.code.$input.on("keydown", (e) => {
-			this.typing = e.key !== "Enter";
-			if (e.key === "Enter") {
+			const code = this.code.$input.val();
+			// a scanner types the code and ends it with Enter, or with Tab
+			const end = e.key === "Enter" || (e.key === "Tab" && !e.shiftKey && code);
+			this.typing = !end;
+			if (end) {
 				e.preventDefault();
-				this.scan(this.code.$input.val());
+				this.scan(code);
 			}
 		});
+		$(document).on("keydown.wms_scan", (e) => this.catch_scan(e));
+		$(document).on("hidden.bs.modal.wms_scan", () => this.$body.is(":visible") && this.focus());
 		this.qty = frappe.ui.form.make_control({
 			parent: this.$body.find(".wms-qty"),
 			df: { fieldname: "qty", fieldtype: "Float", label: __("Qty"), default: 1 },
 			render_input: true,
 		});
 		this.qty.set_value(1);
+		this.qty.$input.on("keydown", (e) => this.qty_key(e));
 
 		frappe.db
 			.get_value("WMS Settings", { is_default: 1 }, "default_putaway_source")
@@ -114,23 +130,41 @@ class WmsScan {
 		this.set_mode("putaway");
 	}
 
-	tasks(refill) {
+	tasks(on = {}) {
 		return [
 			{ value: "putaway", label: __("Put away") },
 			{ value: "move", label: __("Move tote") },
-			...(refill ? [{ value: "refill", label: __("Refill") }] : []),
+			...(on.refill ? [{ value: "refill", label: __("Refill") }] : []),
 			{ value: "pick", label: __("Pick") },
+			...(on.sort ? [{ value: "sort", label: __("Sort") }] : []),
 			{ value: "pack", label: __("Pack") },
 			{ value: "count", label: __("Count") },
 		];
 	}
 
-	// Refill is offered only while some WMS Settings has it enabled; the server checks each level's own
+	// Another page can open a task: frappe.route_options = { task: "pick", pick_list }
+	async show() {
+		const { task, pick_list } = frappe.route_options || {};
+		frappe.route_options = null;
+		// they are in the address too: a reload must not reopen a pick that is finished by then
+		if (task) history.replaceState(null, "", location.pathname);
+		await this.load_tasks();
+		if (task) this.open_task(task, pick_list);
+	}
+
+	open_task(task, pick_list) {
+		this.mode_field.set_value(task);
+		(task === "sort" ? this.wave_field : this.pick_field).set_value(pick_list);
+	}
+
+	// Refill and Sort are offered only while some WMS Settings has them enabled; the server checks each warehouse's own
 	async load_tasks() {
-		const on = (await frappe.db.count("WMS Settings", { filters: { enable_replenishment: 1 } })) > 0;
-		if (on === !!this.can_refill) return;
-		this.can_refill = on;
-		const mode = this.mode === "refill" && !on ? "putaway" : this.mode;
+		const count = (field) => frappe.db.count("WMS Settings", { filters: { [field]: 1 } });
+		const [refill, sort] = await Promise.all([count("enable_replenishment"), count("enable_wave_picking")]);
+		const on = { refill: refill > 0, sort: sort > 0 };
+		if (this.on && on.refill === this.on.refill && on.sort === this.on.sort) return;
+		this.on = on;
+		const mode = this.mode in on && !on[this.mode] ? "putaway" : this.mode;
 		this.mode_field.df.options = this.tasks(on);
 		this.mode_field.refresh();
 		this.mode_field.set_value(mode);
@@ -146,6 +180,9 @@ class WmsScan {
 		this.pack = null; // pack: delivery lines and the open package
 		this.refill = null; // refill: the moves to do
 		this.hand = null; // refill: what was taken and waits for its picking level
+		this.sort = null; // sort: the boxes of a picked wave
+		this.placed = null; // sort: where the last scan goes
+		this.sorted_serials = new Set();
 	}
 
 	set_mode(mode) {
@@ -153,6 +190,7 @@ class WmsScan {
 		this.reset();
 		this.source_field.$wrapper.toggle(mode === "putaway");
 		this.pick_field.$wrapper.toggle(mode === "pick");
+		this.wave_field.$wrapper.toggle(mode === "sort");
 		this.count_field.$wrapper.toggle(mode === "count");
 		this.pack_field.$wrapper.toggle(mode === "pack");
 		this.area_field.$wrapper.toggle(mode === "refill");
@@ -167,6 +205,8 @@ class WmsScan {
 		} else if (mode === "refill") {
 			this.page.set_primary_action(__("Refresh"), () => this.load_refill());
 			this.load_refill();
+		} else if (mode === "sort") {
+			this.load_sort();
 		} else if (mode === "pack") {
 			this.page.set_primary_action(__("Close Package"), () => this.close_package());
 			this.load_pack();
@@ -175,12 +215,62 @@ class WmsScan {
 	}
 
 	focus() {
-		this.typing = false;
-		this.code.set_value("");
+		// never clear here: the next scan may be half typed
+		if (!this.code.$input.val()) this.typing = false;
 		setTimeout(() => this.code.$input.trigger("focus"), 50);
 	}
 
+	// A scan works wherever the last tap left the cursor. While a message is open it is refused, never lost silently.
+	catch_scan(e) {
+		if (!this.$body.is(":visible") || e.ctrlKey || e.metaKey || e.altKey) return;
+		if ($(e.target).is("input, textarea, select, [contenteditable]")) return;
+		if ($(".modal.show").length) {
+			// one key is a person closing the message; a code before Enter is a scanner
+			if (e.key.length === 1) this.missed = (this.missed || 0) + 1;
+			if (e.key !== "Enter") return;
+			if (this.missed > 2) {
+				frappe.utils.play_sound("error");
+				frappe.show_alert(
+					{ message: __("Not recorded: close the message, then scan again."), indicator: "red" },
+					7
+				);
+			}
+			this.missed = 0;
+		} else if (e.key.length === 1) {
+			this.code.$input.trigger("focus"); // this key and the rest of the code land in the box
+		}
+	}
+
+	// "Type 5, then scan" leaves the cursor in Qty: keep the 5 and treat the code as a scan.
+	// ponytail: told apart by speed; raise SCAN_GAP if a slow scanner's codes end up in Qty
+	qty_key(e) {
+		const SCAN_GAP = 50; // ms between keys; people are slower
+		const now = performance.now();
+		if (e.key.length === 1) {
+			if (!this.burst || now - this.burst.at > SCAN_GAP)
+				this.burst = { code: "", qty: this.qty.$input.val() };
+			this.burst.code += e.key;
+			this.burst.at = now;
+			return;
+		}
+		if (e.key !== "Enter" && e.key !== "Tab") return;
+		const burst = this.burst;
+		this.burst = null;
+		if (burst && burst.code.length > 3 && now - burst.at <= SCAN_GAP) {
+			e.preventDefault();
+			const qty = flt(burst.qty) || 1;
+			this.qty.$input.val(qty); // at once: set_value only takes effect after scan() has read it
+			this.qty.set_value(qty);
+			this.code.$input.trigger("focus");
+			this.scan(burst.code);
+		} else if (e.key === "Enter") {
+			e.preventDefault();
+			this.code.$input.trigger("focus");
+		}
+	}
+
 	fail(message) {
+		this.failed = true;
 		frappe.utils.play_sound("error");
 		frappe.show_alert({ message, indicator: "red" }, 5);
 		this.focus();
@@ -188,16 +278,44 @@ class WmsScan {
 
 	async scan(raw) {
 		const code = (raw || "").trim();
-		if (!code || this.busy) return;
+		this.code.$input.val("");
+		this.code.set_value("");
+		if (!code) return;
+		this.queue.push(code);
+		if (this.busy) return;
 		this.busy = true;
 		try {
-			const r = await frappe.call({ method: WMS_API + "resolve", args: { code } });
-			await this["on_" + this.mode](r.message);
+			while (this.queue.length) {
+				if (flt(this.qty.get_value()) >= 1e7) {
+					this.qty.set_value(1); // a code that was typed into Qty
+					this.fail(__("Qty was a code, not a quantity. It is 1 again: check it, then scan."));
+					break;
+				}
+				this.failed = true; // until it went through
+				const r = await frappe.call({
+					method: WMS_API + "resolve",
+					args: { code: this.queue.shift() },
+				});
+				this.failed = false;
+				await this["on_" + this.mode](r.message);
+				this.render();
+				if (this.failed) break;
+			}
 		} finally {
 			this.busy = false;
+			this.drop_queue();
 			this.focus();
 			this.render();
 		}
+	}
+
+	// After a refused scan the next ones may no longer mean what they did (another place, another item)
+	drop_queue() {
+		const dropped = this.queue.splice(0);
+		if (!dropped.length) return;
+		frappe.utils.play_sound("error");
+		const codes = dropped.map(frappe.utils.escape_html).join(", ");
+		frappe.show_alert({ message: __("Not recorded, scan again: {0}", [codes]), indicator: "red" }, 10);
 	}
 
 	// ── put away ───────────────────────────────────────
@@ -435,7 +553,7 @@ class WmsScan {
 					short.length,
 			  ])
 			: __("Everything is picked. Submit the pick?");
-		frappe.confirm(msg, async () => {
+		const dialog = frappe.confirm(msg, async () => {
 			const r = await frappe.call({
 				method: WMS_API + "finish_pick",
 				args: { pick_list: this.pick.name },
@@ -450,6 +568,7 @@ class WmsScan {
 				indicator: "green",
 				message: [
 					__("Pick List {0} is submitted.", [res.pick_list]),
+					res.sort ? `<b>${__("Next: sort the goods into a box per delivery.")}</b>` : "",
 					res.short.length
 						? __("{0} line(s) were short.", [res.short.length])
 						: __("Nothing was short."),
@@ -462,7 +581,105 @@ class WmsScan {
 					.join("<br>"),
 			});
 			this.pick_field.set_value("");
+			if (res.sort) this.open_task("sort", res.pick_list);
 		});
+		// Desk answers Yes on Enter, and every scan ends with Enter: a stray scan must not ship the pick
+		dialog.confirm_dialog = false;
+	}
+
+	// ── sort a wave ────────────────────────────────────
+	async load_sort() {
+		if (this.mode !== "sort") return;
+		const name = this.wave_field.get_value();
+		if (!this.sort || this.sort.name !== name) this.sorted_serials.clear();
+		this.sort = null;
+		this.placed = null;
+		if (name) {
+			const r = await frappe.call({ method: WAVE_API + "get_sort", args: { pick_list: name } });
+			this.sort = r.message;
+		}
+		this.render();
+		this.focus();
+	}
+
+	async on_sort(s) {
+		if (!this.sort) return this.fail(__("Choose the picked wave first."));
+		if (s.kind === "serial" && this.sorted_serials.has(s.serial_no))
+			return this.fail(__("Serial No {0} is already sorted.", [s.serial_no]));
+		const pick_list = this.sort.name;
+		const r = await frappe.call({
+			method: WAVE_API + "sort_scan",
+			args: { pick_list, code: s.code, qty: this.qty.get_value() || 1 },
+		});
+		if (s.kind === "serial") this.sorted_serials.add(s.serial_no);
+		frappe.utils.play_sound(r.message.over ? "error" : "click");
+		this.qty.set_value(1);
+		const next = await frappe.call({ method: WAVE_API + "get_sort", args: { pick_list } });
+		this.sort = next.message;
+		this.placed = r.message;
+	}
+
+	async close_box(delivery_note) {
+		const r = await frappe.call({
+			method: WMS_API + "close_package",
+			args: { delivery_note },
+			freeze: true,
+		});
+		frappe.show_alert({ message: __("Packing Slip {0}", [r.message.packing_slip]), indicator: "green" });
+		frappe.utils.play_sound("submit");
+		await this.load_sort();
+	}
+
+	render_sort(esc) {
+		if (!this.sort) return [__("Choose the picked wave to sort"), ""];
+		const boxes = this.sort.boxes;
+		const left = (b) => (b.shipped ? [] : b.rows.filter((r) => r.in < r.qty));
+		let prompt = boxes.some((b) => left(b).length)
+			? __("Scan what is in your hand; Qty is how many you hold")
+			: boxes.some((b) => b.open)
+			? __("Everything is sorted: close the boxes")
+			: __("Everything is packed: submit the Delivery Notes to ship");
+		if (this.placed) {
+			const put = this.placed.placed.map(
+				(p) => `<div class="wms-put">${__("Put {0} in box {1}", [p.qty, `<b>${p.box}</b>`])}
+					<span class="text-muted">${esc(p.customer || "")}</span></div>`
+			);
+			if (this.placed.over)
+				put.push(
+					`<div class="wms-put text-danger">${__("{0} left over: put back in stock", [
+						this.placed.over,
+					])}</div>`
+				);
+			prompt = `<b>${esc(this.placed.item_code)}</b>${put.join("")}<div>${prompt}</div>`;
+		}
+		const hit = new Set((this.placed ? this.placed.placed : []).map((p) => p.box));
+		const list = boxes
+			.map((b) => {
+				const todo = left(b);
+				return `<div class="wms-row ${hit.has(b.box) ? "next" : todo.length || b.open ? "" : "done"}">
+					<div class="wms-box">${b.box}</div>
+					<div style="flex:1"><b>${esc(b.customer || "")}</b>
+					<span class="text-muted">${esc(b.orders.join(", ") || b.delivery_note)}</span>
+					${todo
+						.map(
+							(r) =>
+								`<div>${esc(r.item_code)}${r.batch_no ? " · " + esc(r.batch_no) : ""}
+								<span class="text-muted">${r.in} / ${r.qty} ${esc(r.uom || "")}</span></div>`
+						)
+						.join("")}
+					${todo.length ? "" : `<div class="text-muted">${b.shipped ? __("Shipped") : __("Complete")} ·
+								${frappe.utils.get_form_link("Delivery Note", b.delivery_note, true)}</div>`}</div>
+					${
+						b.open
+							? `<button class="btn btn-sm btn-default" data-close="${esc(b.delivery_note)}">${__(
+									"Close Box"
+							  )}</button>`
+							: ""
+					}
+				</div>`;
+			})
+			.join("");
+		return [prompt, list];
 	}
 
 	// ── pack ───────────────────────────────────────────
@@ -583,6 +800,8 @@ class WmsScan {
 				: __("Scan a tote");
 		} else if (this.mode === "refill") {
 			[prompt, list] = this.render_refill(esc);
+		} else if (this.mode === "sort") {
+			[prompt, list] = this.render_sort(esc);
 		} else if (this.mode === "pack") {
 			if (!this.pack) {
 				prompt = __("Choose the Delivery Note to pack");
@@ -648,7 +867,7 @@ class WmsScan {
 						<div><b>${esc(r.item_code)}</b> ${esc(r.item_name || "")}
 						<div class="text-muted">${esc(where)} / ${esc(r.level || r.warehouse)}${
 						r.tote ? " · 🧺 " + esc(r.tote) : ""
-					}</div></div>
+					}${r.orders > 1 ? " · " + __("for {0} orders", [r.orders]) : ""}</div></div>
 						<div class="wms-count">${r.picked} / ${r.qty} ${esc(r.uom || "")}</div>
 					</div>`;
 				})
@@ -663,6 +882,7 @@ class WmsScan {
 		});
 		this.$body.find(".wms-qty").toggle(this.mode !== "move");
 		const $list = this.$body.find(".wms-list").html(list);
+		$list.find("[data-close]").on("click", (e) => this.close_box($(e.currentTarget).attr("data-close")));
 		$list.find("[data-remove]").on("click", (e) => {
 			this.lines.splice(+$(e.currentTarget).attr("data-remove"), 1);
 			this.render();
@@ -680,6 +900,8 @@ class WmsScan {
 				padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 8px; margin-bottom: 6px; }
 			.wms-scan .wms-row.next { border-color: var(--primary); }
 			.wms-scan .wms-row.done { opacity: .55; }
+			.wms-scan .wms-put { font-size: 22px; line-height: 1.5; }
+			.wms-scan .wms-box { font-size: 24px; font-weight: 700; min-width: 32px; text-align: center; }
 			.wms-scan .wms-count { font-weight: 600; white-space: nowrap; }
 		</style>`).appendTo("head");
 	}

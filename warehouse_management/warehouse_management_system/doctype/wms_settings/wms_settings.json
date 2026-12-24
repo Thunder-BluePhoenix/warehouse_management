@@ -59,6 +59,8 @@
   "value_roles",
   "replenishment_section",
   "enable_replenishment",
+  "wave_section",
+  "enable_wave_picking",
   "demo_section",
   "enable_demo_warehouse"
  ],
@@ -408,6 +410,18 @@
    "description": "Adds a Refill task to WMS Scan: picking levels that fell to their minimum, and where to take the stock from. Set the minimum and maximum in Refill Rule."
   },
   {
+   "fieldname": "wave_section",
+   "fieldtype": "Section Break",
+   "label": "Wave Picking"
+  },
+  {
+   "fieldname": "enable_wave_picking",
+   "fieldtype": "Check",
+   "label": "Enable Wave Picking",
+   "default": "0",
+   "description": "Pick several orders in one walk. Select them in the Sales Order list, then Actions > Create Wave. WMS Scan shows one stop for what they share, and its Sort task says which box each piece goes in."
+  },
+  {
    "fieldname": "demo_section",
    "fieldtype": "Section Break",
    "label": "Demo Warehouse"
@@ -422,7 +436,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-24 13:00:00.000000",
+ "modified": "2026-12-24 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",

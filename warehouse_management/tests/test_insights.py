@@ -1,7 +1,7 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from warehouse_management.api import demo, insights, refill
+from warehouse_management.api import demo, insights, refill, scan, wave
 from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import settings_for
 
 
@@ -107,6 +107,19 @@ class TestInsights(IntegrationTestCase):
 		frappe.set_user(user)
 		self.assertEqual(self.colors("Stock Value")["C105"], 4)
 
+	def test_wave(self):
+		orders = frappe.get_all("Sales Order", {"company": demo.COMPANY}, pluck="name")
+		pick = wave.create_wave(orders, self.building)["pick_list"]
+		rows = scan.get_pick(pick)["rows"]
+		self.assertEqual(
+			{r["warehouse"][:4]: r["qty"] for r in rows}, {"A101": 8, "A102": 8, "A103": 4, "C105": 1}
+		)
+		for r in rows:
+			scan.record_pick(pick, r["item_code"], r["qty"], r["warehouse"])
+		scan.finish_pick(pick)
+		self.assertEqual(len(wave.sort_scan(pick, demo.PREFIX + "BEARING", 8)["placed"]), 2)
+		self.test_remove_leaves_nothing()  # with a wave half way
+
 	def test_remove_leaves_nothing(self):
 		frappe.set_user("wms-system-manager@example.com")
 		demo.remove_demo()
@@ -119,6 +132,11 @@ class TestInsights(IntegrationTestCase):
 			"Storage Bin": {"name": ["like", demo.PREFIX + "%"]},
 			"Storage Bin Movement": {"storage_bin": ["like", demo.PREFIX + "%"]},
 			"Refill Rule": {"item_code": ["like", demo.PREFIX + "%"]},
+			"Customer": {"name": ["like", demo.PREFIX + "%"]},
+			"Sales Order": {"company": demo.COMPANY},
+			"Pick List": {"company": demo.COMPANY},
+			"Delivery Note": {"company": demo.COMPANY},
+			"Packing Slip Item": {"item_code": ["like", demo.PREFIX + "%"]},
 			"Item": {"name": ["like", demo.PREFIX + "%"]},
 			"Batch": {"name": ["like", demo.PREFIX + "%"]},
 		}.items():

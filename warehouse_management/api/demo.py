@@ -49,6 +49,12 @@ PICKS = [("BEARING", "A101", 1, d) for d in range(2, 18, 2)]
 PICKS += [("FILTER", "A102", 2, d) for d in (1, 4, 7, 10)] + [("BELT", "A103", 3, d) for d in (3, 9)]
 # (item, level, refill at, fill up to): two levels that ran low, and one empty level for a batch item
 REFILLS = [("BELT", "A103", 40, 80), ("FILTER", "A102", 60, 100), ("GREASE", "B104", 5, 30)]
+# customer: [(item, level the order names, qty)]; three open orders that share items, to pick as one wave
+ORDERS = {
+	"North Traders": [("BEARING", "A101", 5), ("FILTER", "A102", 2)],
+	"South Motors": [("BEARING", "A101", 3), ("BELT", "A103", 4)],
+	"East Spares": [("FILTER", "A102", 6), ("DRIVE", "C105", 1)],
+}
 
 
 @contextmanager
@@ -80,6 +86,7 @@ def create_demo():
 		try:
 			building = _layout(_company())
 			_stock()
+			_orders()
 		finally:
 			frappe.flags.mute_messages = False
 	return {
@@ -125,6 +132,7 @@ def _layout(company):
 		enable_expiry_view=1,
 		enable_health_check=1,
 		enable_replenishment=1,
+		enable_wave_picking=1,
 	).insert()
 
 	def make(name, role, parent):
@@ -215,6 +223,41 @@ def _stock():
 		).insert()
 
 
+def _customer(name):
+	return f"{PREFIX}{name}"
+
+
+def _orders():
+	leaf = {"is_group": 0}
+	for days, (name, lines) in enumerate(ORDERS.items(), start=1):
+		customer = frappe.get_doc(
+			doctype="Customer",
+			customer_name=_customer(name),
+			customer_group=frappe.db.get_value("Customer Group", leaf, "name"),
+			territory=frappe.db.get_value("Territory", leaf, "name"),
+		)
+		customer.flags.ignore_mandatory = True
+		customer.insert()
+		order = frappe.get_doc(
+			doctype="Sales Order",
+			company=COMPANY,
+			customer=customer.name,
+			transaction_date=nowdate(),
+			delivery_date=add_days(nowdate(), days),
+			items=[
+				{
+					"item_code": PREFIX + code,
+					"warehouse": _level(level),
+					"qty": qty,
+					"rate": ITEMS[code][1] * 1.3,
+				}
+				for code, level, qty in lines
+			],
+		)
+		order.insert()
+		order.submit()
+
+
 def _entry(purpose, side, code, level, qty, ago, batch=None):
 	entry = frappe.new_doc("Stock Entry")
 	entry.update(
@@ -244,6 +287,12 @@ def remove_demo():
 		if not frappe.db.exists("Company", COMPANY):
 			frappe.throw(_("There is no demo warehouse to remove."))
 		totes = frappe.get_all("Storage Bin", {"company": COMPANY}, pluck="name")
+		notes = frappe.get_all("Delivery Note", {"company": COMPANY}, pluck="name")
+		slips = frappe.get_all("Packing Slip", {"delivery_note": ["in", notes or [""]]}, pluck="name")
+		frappe.db.delete(
+			"Packing Slip Item", {"parent": ["in", slips or [""]]}
+		)  # these name no company either
+		frappe.db.delete("Packing Slip", {"name": ["in", slips or [""]]})
 		create_transaction_deletion_record(COMPANY)
 		frappe.db.delete(
 			"Storage Bin Movement", {"storage_bin": ["in", totes or [""]]}
@@ -254,6 +303,10 @@ def remove_demo():
 			frappe.delete_doc("Batch", batch)
 		for item in items:
 			frappe.delete_doc("Item", item)
+		for name in frappe.get_all(
+			"Customer", {"name": ["in", [_customer(name) for name in ORDERS]]}, pluck="name"
+		):
+			frappe.delete_doc("Customer", name)
 		frappe.delete_doc("WMS Settings", COMPANY, ignore_missing=True)
 	return {"removed": True}
 

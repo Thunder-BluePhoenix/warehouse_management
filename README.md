@@ -18,6 +18,7 @@ A storage layer on top of ERPNext's Warehouse tree and stock ledger. It works on
 - **Colour by**: a list on the map that colours levels by stock value, safety (overloaded, heavy and high), traffic, idle stock or expiry instead of fill. Stock value shows only to the roles you choose.
 - **Warehouse Health Check** (`/app/wms-health`): idle stock, expired or expiring batches, levels over their limit and locations not counted lately, worst first. A location opens on the map. The first two work on any ERPNext warehouse, without a rack layout.
 - **Replenishment**: a *Refill Rule* gives an item its picking level, a minimum and a maximum. When the level falls to the minimum, the *Refill* task in WMS Scan lists what to bring and from where, and keeps it listed until the level is full. Stock comes from the same building: the batch that expires first, then the same floor, then the smallest remainder. Expired batches, other picking levels of the item, and stock promised to orders, holds or open Pick Lists are left alone. Rules can be loaded with Data Import.
+- **Wave picking**: tick several orders in the Sales Order list, then *Actions > Create Wave*. They become one ERPNext Pick List, and the order due first gets the stock first. Orders that are closed, reserved, out of stock or already on an open Pick List are left out, with the reason. Items with a Refill Rule are taken from their picking level first, if Replenishment is on. A wave holds up to 50 orders.
 - **Demo Warehouse**: creates a sample rack hall with stock and totes in its own company, *WMS Demo*, and removes it again. The Expiry view needs batches enabled in Stock Settings.
 
 **Rules on stock postings** (Stock Entry, Purchase Receipt, Purchase Invoice, Stock Reconciliation):
@@ -31,8 +32,9 @@ A storage layer on top of ERPNext's Warehouse tree and stock ledger. It works on
 - **Put away**: scan the item, then a level or tote. It suggests a place from Putaway Rules or where the item already is, and posts one Material Transfer.
 - **Move tote**: scan the tote, then its new location.
 - **Refill** (when Replenishment is on): scan the place on the list, the item, then its picking level. Each trip posts one Material Transfer; a level cannot be filled above its maximum.
-- **Pick**: work through an ERPNext Pick List in walking order. Finishing ships what was picked, drafts the Delivery Note, and tells the customer by comment and email what is not in this shipment.
-- **Pack**: scan a draft Delivery Note's items into packages; *Close Package* turns each into a submitted Packing Slip.
+- **Pick**: work through an ERPNext Pick List in walking order. Finishing ships what was picked, drafts the Delivery Note, and tells the customer by comment and email what is not in this shipment. In a wave, what several orders need from one place is one stop.
+- **Sort** (when Wave picking is on): after a wave is picked, scan what is in your hand and the screen says how many go in which box, one box per Delivery Note. It packs as it goes; *Close Box* submits the Packing Slip. Anything no box needs is flagged to go back to stock. It counts in pieces, also for a line sold by the box. For a product bundle, scan its parts.
+- **Pack**: scan a draft Delivery Note's items into packages; *Close Package* turns each into a submitted Packing Slip. For a product bundle, scan its parts.
 - **Count**: scan a location or tote, then everything on it, for a Cycle Count.
 
 **Cycle Count.** Count a floor, zone, slot or single level (totes included). The count is blind: counters never see expected quantities (they are at permission level 1, which only Stock Manager reads). *Send for Approval* re-reads the stock at that moment; someone other than the counter approves, and approval posts one Stock Reconciliation, dated at the count, for the rows that differ.
