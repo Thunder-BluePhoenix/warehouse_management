@@ -1,7 +1,7 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from warehouse_management.api import demo, insights, refill, scan, wave
+from warehouse_management.api import demo, history, insights, refill, scan, wave
 from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import settings_for
 
 
@@ -118,6 +118,8 @@ class TestInsights(IntegrationTestCase):
 			scan.record_pick(pick, r["item_code"], r["qty"], r["warehouse"])
 		scan.finish_pick(pick)
 		self.assertEqual(len(wave.sort_scan(pick, demo.PREFIX + "BEARING", 8)["placed"]), 2)
+		story = history.get_history(demo.PREFIX + "BEARING")["events"]
+		self.assertEqual((story[0]["what"], story[0]["qty"], story[-1]["what"]), ("Picked", 8, "Received"))
 		self.test_remove_leaves_nothing()  # with a wave half way
 
 	def test_remove_leaves_nothing(self):

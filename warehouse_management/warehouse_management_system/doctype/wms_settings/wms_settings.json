@@ -61,6 +61,12 @@
   "enable_replenishment",
   "wave_section",
   "enable_wave_picking",
+  "history_section",
+  "enable_item_history",
+  "column_break_history",
+  "history_roles",
+  "map_moves_section",
+  "enable_map_moves",
   "demo_section",
   "enable_demo_warehouse"
  ],
@@ -128,9 +134,9 @@
   {
    "fieldname": "notify_customer_on_short_pick",
    "fieldtype": "Check",
-   "default": "1",
+   "default": "0",
    "label": "Email Customer on Short Pick",
-   "description": "When a pick finishes short, email the Sales Order contact what ships now and what is back-ordered."
+   "description": "When a pick finishes short, email the Sales Order contact what ships now and what is back-ordered. Off: only a comment on the Sales Order."
   },
   {
    "fieldname": "holds_section",
@@ -422,6 +428,42 @@
    "description": "Pick several orders in one walk. Select them in the Sales Order list, then Actions > Create Wave. WMS Scan shows one stop for what they share, and its Sort task says which box each piece goes in."
   },
   {
+   "fieldname": "history_section",
+   "fieldtype": "Section Break",
+   "label": "Item History"
+  },
+  {
+   "fieldname": "enable_item_history",
+   "fieldtype": "Check",
+   "label": "Enable Item History",
+   "default": "0",
+   "description": "Adds Where did it go? to WMS Scan: scan an item, serial no or batch and see when it was received, moved, picked, counted and shipped. It only reads records that already exist."
+  },
+  {
+   "fieldname": "column_break_history",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "history_roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Roles That See Who Did It",
+   "options": "Has Role",
+   "depends_on": "eval:doc.enable_item_history",
+   "description": "Empty means Stock Manager and System Manager. Everyone else sees the history without names of staff."
+  },
+  {
+   "fieldname": "map_moves_section",
+   "fieldtype": "Section Break",
+   "label": "Moving Items on the Map"
+  },
+  {
+   "default": "0",
+   "description": "Drag an item from one level to another on the 3D map or the 2D view. A confirmed move is posted as a Material Transfer. Only stock that is not promised to an order, a pick or a hold can be moved, by users who may submit Stock Entries.",
+   "fieldname": "enable_map_moves",
+   "fieldtype": "Check",
+   "label": "Enable Moving Items on the Map"
+  },
+  {
    "fieldname": "demo_section",
    "fieldtype": "Section Break",
    "label": "Demo Warehouse"
@@ -436,7 +478,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-24 14:00:00.000000",
+ "modified": "2026-12-24 16:30:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",

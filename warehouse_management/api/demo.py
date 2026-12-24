@@ -133,6 +133,8 @@ def _layout(company):
 		enable_health_check=1,
 		enable_replenishment=1,
 		enable_wave_picking=1,
+		enable_item_history=1,
+		enable_map_moves=1,
 	).insert()
 
 	def make(name, role, parent):

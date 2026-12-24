@@ -290,6 +290,7 @@ def get_pick(pick_list: str):
 		"customer": doc.customer,
 		"purpose": doc.purpose,
 		"orders": orders,
+		"emails_customer": _emails_customer(doc),
 		"rows": rows,
 	}
 
@@ -450,11 +451,15 @@ def _short_against_orders(pick):
 	return short
 
 
-def _tell_customers(pick, short):
-	"""A comment on each Sales Order with a short pick, and (if enabled) an email to its contact."""
+def _emails_customer(pick):
 	# ponytail: a pick follows the settings of its first location; split per location if picks span sites
 	first = pick.get("locations")[0].warehouse if pick.get("locations") else pick.get("parent_warehouse")
-	send = settings_for(first).notify_customer_on_short_pick
+	return bool(settings_for(first).notify_customer_on_short_pick)
+
+
+def _tell_customers(pick, short):
+	"""A comment on each Sales Order with a short pick, and (if enabled) an email to its contact."""
+	send = _emails_customer(pick)
 	by_order = {}
 	for line in short:
 		if line["sales_order"]:

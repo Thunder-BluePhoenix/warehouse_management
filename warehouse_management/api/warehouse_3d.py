@@ -667,9 +667,12 @@ def check_app_permission():
 @frappe.whitelist()
 def get_user_access():
 	"""Returns the current user's access level for the frontend to adapt UI."""
+	from warehouse_management.api.move import can_move
+
 	return {
 		"can_view": can_view(),
 		"can_edit": can_edit(),
+		"can_move": can_move(),
 		# every WMS Settings by name; each group, slot and warehouse row says which one it follows ("ws")
 		"profiles": {
 			name: _profile(frappe.get_cached_doc("WMS Settings", name))
@@ -688,6 +691,7 @@ def _profile(settings):
 		"views": views_for(settings),  # Colour by: only what is enabled and this user may see
 		"view_default": settings.get("color_by_default") or "Fill",
 		"health": cint(settings.get("enable_health_check")),
+		"moves": cint(settings.get("enable_map_moves")),
 	}
 
 

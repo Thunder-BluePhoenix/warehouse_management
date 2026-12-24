@@ -1,4 +1,4 @@
-/* WMS Scan: put away, move totes, refill, pick, sort, pack and count by scanning. Works with a hardware scanner (types the code and
+/* WMS Scan: put away, move totes, refill, pick, sort, pack, count and look up history by scanning. Works with a hardware scanner (types the code and
    presses Enter) or the phone camera (the scan icon in the input). All the rules run on the server. */
 frappe.pages["wms-scan"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({
@@ -13,6 +13,7 @@ frappe.pages["wms-scan"].on_page_show = (wrapper) => wrapper.wms_scan.show();
 const WMS_API = "warehouse_management.api.scan.";
 const REFILL_API = "warehouse_management.api.refill.";
 const WAVE_API = "warehouse_management.api.wave.";
+const HISTORY_API = "warehouse_management.api.history.";
 
 class WmsScan {
 	constructor(page) {
@@ -139,6 +140,7 @@ class WmsScan {
 			...(on.sort ? [{ value: "sort", label: __("Sort") }] : []),
 			{ value: "pack", label: __("Pack") },
 			{ value: "count", label: __("Count") },
+			...(on.history ? [{ value: "history", label: __("Where did it go?") }] : []),
 		];
 	}
 
@@ -157,12 +159,17 @@ class WmsScan {
 		(task === "sort" ? this.wave_field : this.pick_field).set_value(pick_list);
 	}
 
-	// Refill and Sort are offered only while some WMS Settings has them enabled; the server checks each warehouse's own
+	// Offered only while some WMS Settings has them enabled; the server checks each warehouse's own
 	async load_tasks() {
 		const count = (field) => frappe.db.count("WMS Settings", { filters: { [field]: 1 } });
-		const [refill, sort] = await Promise.all([count("enable_replenishment"), count("enable_wave_picking")]);
-		const on = { refill: refill > 0, sort: sort > 0 };
-		if (this.on && on.refill === this.on.refill && on.sort === this.on.sort) return;
+		const flags = {
+			refill: "enable_replenishment",
+			sort: "enable_wave_picking",
+			history: "enable_item_history",
+		};
+		const counts = await Promise.all(Object.values(flags).map(count));
+		const on = Object.fromEntries(Object.keys(flags).map((task, i) => [task, counts[i] > 0]));
+		if (JSON.stringify(on) === JSON.stringify(this.on)) return;
 		this.on = on;
 		const mode = this.mode in on && !on[this.mode] ? "putaway" : this.mode;
 		this.mode_field.df.options = this.tasks(on);
@@ -183,6 +190,7 @@ class WmsScan {
 		this.sort = null; // sort: the boxes of a picked wave
 		this.placed = null; // sort: where the last scan goes
 		this.sorted_serials = new Set();
+		this.history = null; // history: the story of the last scan
 	}
 
 	set_mode(mode) {
@@ -549,9 +557,9 @@ class WmsScan {
 		if (!this.pick) return this.fail(__("Choose the Pick List first."));
 		const short = this.pick.rows.filter((r) => r.picked < r.qty);
 		const msg = short.length
-			? __("{0} line(s) are short. Ship what was picked and tell the customer?", [
-					short.length,
-			  ])
+			? (this.pick.emails_customer
+					? __("{0} line(s) are short. Ship what was picked and email the customer?", [short.length])
+					: __("{0} line(s) are short. Ship what was picked?", [short.length]))
 			: __("Everything is picked. Submit the pick?");
 		const dialog = frappe.confirm(msg, async () => {
 			const r = await frappe.call({
@@ -767,6 +775,60 @@ class WmsScan {
 		this.count = r.message;
 	}
 
+	// ── where did it go? ───────────────────────────────
+	async on_history(s, limit) {
+		if (!["item", "serial", "batch"].includes(s.kind))
+			return this.fail(__("Scan an item, serial no or batch to see its history."));
+		const r = await frappe.call({ method: HISTORY_API + "get_history", args: { code: s.code, limit } });
+		this.history = r.message;
+	}
+
+	render_history(esc) {
+		const h = this.history;
+		if (!h) return [__("Scan an item, serial no or batch to see where it has been"), ""];
+		const place = (p) =>
+			p.hidden
+				? `<i>${__("a place you cannot see")}</i>`
+				: [
+						p.tote ? "🧺 " + esc(p.tote) : "",
+						[...p.path, p.label].filter(Boolean).map(esc).join(" › "),
+				  ]
+						.filter(Boolean)
+						.join(" · ");
+		const amount = (qty) => (h.kind === "serial" || !qty ? "" : `${qty} ${esc(h.uom || "")}`);
+		const now = h.now.length
+			? h.now
+					.slice(0, 5)
+					.map((n) => `<div class="wms-put">${amount(n.qty)} ${place(n)}</div>`)
+					.join("") +
+			  (h.now.length > 5 ? `<div>${__("and {0} more places", [h.now.length - 5])}</div>` : "")
+			: `<div class="wms-put">${__("Not in stock now")}</div>`;
+		const title = h.kind === "item" ? h.item_code : `${h.code} · ${h.item_code}`;
+		const prompt = `<b>${esc(title)}</b> ${esc(h.item_name || "")}${now}`;
+		const list = h.events
+			.map((e) => {
+				const where = [e.from, e.to].filter(Boolean).map(place).join(" → ");
+				const about = [
+					frappe.datetime.str_to_user(e.at),
+					e.who && esc(e.who),
+					e.name && frappe.utils.get_form_link(e.doctype, e.name, true),
+				].filter(Boolean);
+				return `<div class="wms-row">
+					<div><b>${esc(e.what)}</b>${e.party ? " · " + esc(e.party) : ""}
+					<div>${where}</div>
+					<div class="text-muted">${about.join(" · ")}</div></div>
+					<div class="wms-count">${amount(e.qty)}</div>
+				</div>`;
+			})
+			.join("");
+		const more = !h.more
+			? ""
+			: h.last_page
+			? `<div class="text-muted">${__("Older records are in ERPNext's Stock Ledger report.")}</div>`
+			: `<button class="btn btn-default btn-sm" data-older>${__("Show older")}</button>`;
+		return [prompt, (list || `<div class="text-muted">${__("No records yet.")}</div>`) + more];
+	}
+
 	// ── view ───────────────────────────────────────────
 	render() {
 		const esc = frappe.utils.escape_html;
@@ -802,6 +864,8 @@ class WmsScan {
 			[prompt, list] = this.render_refill(esc);
 		} else if (this.mode === "sort") {
 			[prompt, list] = this.render_sort(esc);
+		} else if (this.mode === "history") {
+			[prompt, list] = this.render_history(esc);
 		} else if (this.mode === "pack") {
 			if (!this.pack) {
 				prompt = __("Choose the Delivery Note to pack");
@@ -880,9 +944,13 @@ class WmsScan {
 			this.render();
 			this.focus();
 		});
-		this.$body.find(".wms-qty").toggle(this.mode !== "move");
+		this.$body.find(".wms-qty").toggle(!["move", "history"].includes(this.mode));
 		const $list = this.$body.find(".wms-list").html(list);
 		$list.find("[data-close]").on("click", (e) => this.close_box($(e.currentTarget).attr("data-close")));
+		$list.find("[data-older]").on("click", async () => {
+			await this.on_history(this.history, this.history.limit * 2);
+			this.render();
+		});
 		$list.find("[data-remove]").on("click", (e) => {
 			this.lines.splice(+$(e.currentTarget).attr("data-remove"), 1);
 			this.render();

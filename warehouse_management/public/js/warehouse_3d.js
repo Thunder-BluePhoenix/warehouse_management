@@ -87,6 +87,12 @@ function lvKey(sl,lv)  { return sl.wh+'__'+lv.wh; }
 const API_PREFIX = 'warehouse_management.api.warehouse_3d.';
 const SETUP_API_PREFIX = 'warehouse_management.api.warehouse_3d_setup.';
 
+// what the server said, as plain text ('' for nothing)
+function serverText(r) {
+  try {
+    return JSON.parse(r._server_messages).map(m=>new DOMParser().parseFromString(JSON.parse(m).message||'', 'text/html').body.textContent).join(' ');
+  } catch(e) { return ''; }
+}
 function apiCall(fullMethod, args={}) {
   if (window.frappe && frappe.call) {
     return new Promise((res,rej) => frappe.call({
@@ -107,7 +113,12 @@ function apiCall(fullMethod, args={}) {
     body: JSON.stringify(body),
   })
     .then(r => r.json())
-    .then(r => { if (r.message !== undefined) return r.message; throw new Error(r.exc||r._server_messages||'API error'); });
+    .then(r => {
+      const said = serverText(r);
+      if (r.message === undefined) throw new Error(said||r.exception||'API error');
+      if (said) notify(said, 'orange');  // e.g. a weight limit that only warns
+      return r.message;
+    });
 }
 
 function call(method, args={}) { return apiCall(API_PREFIX + method, args); }
@@ -327,6 +338,24 @@ const CSS = `
 .wt-divider{height:1px;background:var(--wt-border);margin:10px 0}
 .wt-dp-items-lbl{font-size:8px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--wt-text3);margin:8px 0 5px;display:block}
 .wt-dp-item{display:flex;align-items:center;justify-content:space-between;padding:5px 7px;background:var(--wt-card);border-radius:5px;margin-bottom:3px;border:1px solid var(--wt-cb)}
+.wt-dp-item.grab{cursor:grab;user-select:none}
+.wt-dp-item.grab>div:first-child{flex:1;min-width:0}
+.wt-mv{height:24px;margin-left:7px;padding:0 8px;border-radius:5px;border:1px solid var(--wt-cb);background:var(--wt-accent,#3b82f6);color:#fff;font-size:10px;font-weight:700;cursor:grab;touch-action:none;user-select:none}
+#wt-im-tbl .wt-mv{display:block;margin:4px 0 0}
+.wt-mv-chip{position:fixed;z-index:200;transform:translate(12px,12px);pointer-events:none;display:flex;flex-direction:column;padding:6px 10px;border-radius:7px;background:#f59e0b;color:#1a202c;font-size:11px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+div.wt-drop{outline:2px solid #f59e0b}
+rect.wt-drop{stroke:#f59e0b!important;stroke-width:3px!important}
+#wt-mv-ov{position:absolute;inset:0;background:rgba(0,0,0,.6);z-index:110;display:flex;align-items:center;justify-content:center;padding:12px}
+#wt-mv-box{width:100%;max-width:360px;max-height:92%;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:12px;background:var(--wt-bg2);border:1px solid var(--wt-border);color:var(--wt-text);font-size:12px}
+#wt-mv-box label:not(.chk){display:flex;flex-direction:column;gap:4px;color:var(--wt-text2)}
+#wt-mv-box select,#wt-mv-box input[type=number]{height:36px;padding:0 8px;border-radius:7px;border:1px solid var(--wt-border);background:var(--wt-bg3);color:var(--wt-text);font-size:14px;width:100%;box-sizing:border-box}
+#wt-mv-box fieldset{border:1px solid var(--wt-border);border-radius:7px;max-height:180px;overflow:auto;margin:0;padding:6px 10px}
+#wt-mv-box .chk{display:flex;align-items:center;gap:8px;min-height:28px}
+.wt-mv-h{font-size:15px;font-weight:700}
+.wt-mv-sub{color:var(--wt-text2)}
+.wt-mv-err{color:#ef4444;font-weight:600}
+.wt-mv-ft{display:flex;justify-content:flex-end;gap:8px}
+@media (max-width:600px){#wt-app.moving #wt-dp{opacity:.1;pointer-events:none}}
 .wt-dp-icode{font-size:9px;font-weight:700;color:var(--wt-accent2)}
 .wt-dp-imeta{font-size:8px;color:var(--wt-text3);margin-top:1px}
 .wt-dp-iqty{font-size:10px;font-weight:800;color:#4ade80}
@@ -798,6 +827,9 @@ const store = reactive({
   aisleGaps: [],
   _aisleStartX: 0,
   canEdit: false,
+  canMove: false,    // may this user post stock transfers
+  mvDrag: null,      // the item being dragged: {it, slot, lv, x, y, over: {slot, lv} | null}
+  mv: null,          // the Move dialog: {it, slot, lv, target, qty, batch, serials, info, error, saving}
   profiles: {},      // every WMS Settings by name: {labels, bay_fill, views, view_default, health}
   colorBy: null, legend: [], colors: {},  // Colour by; null until the first floor picks its settings' default
   defaultWs: null,   // the default WMS Settings
@@ -1262,9 +1294,23 @@ class ThreeEngine {
     requestAnimationFrame(step);
   }
 
+  // the level an item is dragged over: orange on top of the usual colours
+  markDrop(key) {
+    this.highlight(store.selKey);
+    const d=key && this.meshMap[key];
+    if (d) { d.shellM.material.color.setHex(0xf59e0b); d.shellM.material.opacity=.75; }
+  }
+
   bindMouse(cwEl, onHover, onClick) {
     const rc=new window.THREE.Raycaster();
     const mouse=new window.THREE.Vector2();
+    this.levelAt=(x,y)=>{
+      const r=cwEl.getBoundingClientRect();
+      mouse.set(((x-r.left)/r.width)*2-1,-((y-r.top)/r.height)*2+1);
+      rc.setFromCamera(mouse,this.camera);
+      const hit=rc.intersectObjects(Object.values(this.meshMap).map(d=>d.proxy))[0];
+      return hit ? this.meshMap[hit.object.userData.key] : null;
+    };
     const ground=new window.THREE.Plane(new window.THREE.Vector3(0,1,0), 0), hitPt=new window.THREE.Vector3();
     const groundAt=(e)=>{
       const r=cwEl.getBoundingClientRect();
@@ -1706,6 +1752,7 @@ const actions = {
         const access = await call('get_user_access');
         store.canEdit = !!(access && access.can_edit);
         store.canView = !!(access && access.can_view);
+        store.canMove = !!(access && access.can_move);
         store.profiles = (access && access.profiles) || {};
         store.defaultWs = access && access.default;
       } catch(e) {
@@ -2351,6 +2398,110 @@ const actions = {
     } catch(e){ console.error('WT: refresh', e); }
   },
 
+  // ── Move an item: drag it onto another level, or press Move and choose one. Both open the Move dialog. ──
+  canMoveFrom(slot) { return !!(store.canMove && !store.mapEdit && slot && prof(slot.ws).moves); },  // not over an unsaved layout
+
+  findLevel(wh) {
+    for (const slot of store.slots) { const lv=slot.levels.find(x=>x.wh===wh); if (lv) return {slot, lv}; }
+    return null;
+  },
+
+  // the level under the pointer: a row or a shape that names one, else a rack of the 3D view
+  dropAt(x, y) {
+    const el=document.elementFromPoint(x, y);
+    if (!el) return {};
+    const named=el.closest('[data-lv]');
+    if (named) return {el:named, ...actions.findLevel(named.getAttribute('data-lv'))};
+    const d=el.closest('#wt-cw') && engine.levelAt(x, y);
+    return d ? {key:lvKey(d.slot,d.lv), slot:d.slot, lv:d.lv} : {};
+  },
+
+  // pointer events, so a mouse and a finger work the same. A row is dragged by mouse only: a finger scrolls it.
+  dragItem(e, it, slot, lv) {
+    const grip=e.target.closest('.wt-mv');
+    actions._dragged=false;
+    if (e.button || !actions.canMoveFrom(slot) || (!grip && e.pointerType!=='mouse')) return;
+    const x0=e.clientX, y0=e.clientY;
+    let mark=null;
+    const unmark=()=>{ if (mark) mark.classList.remove('wt-drop'); mark=null; };
+    const move=(ev)=>{
+      if (ev.pointerId!==e.pointerId) return;
+      if (!store.mvDrag) {
+        if (Math.hypot(ev.clientX-x0, ev.clientY-y0)<6) return;  // still a click
+        actions._dragged=true; store.imOpen=false; store.ttVisible=false;
+        store.mvDrag={it, x:0, y:0, over:null};
+      }
+      const at=actions.dropAt(ev.clientX, ev.clientY);
+      // its own level only takes it back from a tote
+      const ok=at.lv && (at.lv.wh!==lv.wh || it.t), key=ok && at.key || null;
+      if (key!==store.mvDrag.key) engine.markDrop(key);
+      unmark(); if (ok && at.el) { mark=at.el; mark.classList.add('wt-drop'); }
+      Object.assign(store.mvDrag, {x:ev.clientX, y:ev.clientY, key, over:ok ? {slot:at.slot, lv:at.lv} : null});
+    };
+    const end=(ev)=>{
+      if (ev.type==='keydown' ? ev.key!=='Escape' : ev.pointerId!==e.pointerId) return;
+      ['pointermove','pointerup','pointercancel'].forEach(t=>window.removeEventListener(t, t==='pointermove'?move:end));
+      window.removeEventListener('keydown', end, true);
+      setTimeout(()=>{ actions._dragged=false; }, 50);  // past the click that a drag back onto the button ends with
+      unmark();
+      const drag=store.mvDrag;
+      store.mvDrag=null;
+      if (!drag) return;
+      if (ev.type==='keydown') ev.stopPropagation();  // Escape drops the item, not the panel
+      engine.markDrop(null);
+      if (ev.type==='pointerup' && drag.over) actions.openMove(it, slot, lv, drag.over.lv.wh);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+    window.addEventListener('keydown', end, true);
+  },
+
+  clickMove(it, slot, lv) { if (!actions._dragged) actions.openMove(it, slot, lv, ''); },
+
+  async openMove(it, slot, lv, target) {
+    store.mv={it, slot, lv, target, qty:'', batch:'', serials:[], info:null, error:'', saving:false};
+    const mv=store.mv;  // what is written to it once the answer is in; it may be closed by then
+    try {
+      const info=await apiCall('warehouse_management.api.move.get_movable', {item_code:it.c, level:lv.wh, tote:it.t||null});
+      Object.assign(mv, {info, qty:info.has_batch_no ? '' : info.free});
+    } catch(e) { mv.error=e.message||'Could not read the stock'; }
+  },
+
+  async doMove() {
+    const mv=store.mv, serial=mv.info.has_serial_no;
+    mv.saving=true; mv.error='';
+    const toast=store.toast;
+    try {
+      const r=await apiCall('warehouse_management.api.move.move_item', {
+        item_code:mv.it.c, level:mv.lv.wh, tote:mv.it.t||null, target:mv.target, qty:serial ? mv.serials.length : mv.qty,
+        serial_no:serial ? mv.serials.join('\n') : null, batch_no:mv.batch||null,
+      });
+      store.mv=null; store.ttVisible=false;
+      // a warning from the server stays on screen
+      if (store.toast===toast) notify(`Moved ${fmt(r.qty)} ${mv.info.stock_uom} of ${mv.it.c} to ${shortWh(mv.target)} (${r.stock_entry})`);
+      await actions.refreshLevels([mv.lv.wh, mv.target]);
+    } catch(e) { mv.error=e.message||'The move was not posted'; }
+    finally { mv.saving=false; }
+  },
+
+  // read again what changed at these levels: the open floor, or on a map the floors they are on
+  async refreshLevels(whs) {
+    if (store.mapMode && store.mapData) {
+      try {
+        const floors=Object.keys(store.mapData.slots).filter(f=>store.mapData.slots[f].some(sl=>sl.levels.some(lv=>whs.includes(lv.wh))));
+        const fresh=await Promise.all(floors.map(f=>call('get_slots',{group_warehouse:f})));
+        floors.forEach((f,i)=>{ store.mapData.slots[f]=fresh[i]; });
+        store.slots=Object.values(store.mapData.slots).flat();
+        store.imAllItems={};
+        if (store.curView==='3d') redraw(true);
+      } catch(e){ console.error('WT: refresh', e); }
+    } else await actions.refreshCurrentFloor();
+    if (store.selKey && engine.meshMap[store.selKey]) engine.highlight(store.selKey);
+    const now=store.dpOpen && store.dpData && actions.findLevel(store.dpData.lv.wh);
+    if (now) store.dpData=now;
+  },
+
   // Floor Plan
   async fpOpen(group, currentSlots) {
     if (!group) {
@@ -2775,6 +2926,7 @@ const DetailPanel = defineComponent({
     d(){ return this.store.dpData; },
     lp(){ return this.d?lvFill(this.d.lv):0; },
     hs(){ return this.d?(this.d.lv.uoms||[]).some(u=>u.qty>0):false; },
+    moves(){ return !!this.d && actions.canMoveFrom(this.d.slot); },
   },
   template: `
     <div id="wt-dp" :class="store.dpOpen?'open':''">
@@ -2821,18 +2973,20 @@ const DetailPanel = defineComponent({
         </template>
         <span class="wt-dp-items-lbl">Items in {{l('Level', 0, d.slot.ws)}}</span>
         <div v-if="!d.lv.items?.length" style="font-size:10px;color:rgba(255,255,255,.3)">No stock</div>
-        <div v-for="it in (d.lv.items||[])" :key="it.c+'|'+(it.t||'')" class="wt-dp-item">
+        <div v-if="moves && d.lv.items?.length" class="wt-dp-imeta" style="margin:-2px 0 5px">Drag an item onto another {{l('Level', 0, d.slot.ws)}} to move it</div>
+        <div v-for="it in (d.lv.items||[])" :key="it.c+'|'+(it.t||'')" :class="['wt-dp-item', moves?'grab':'']" @pointerdown="actions.dragItem($event, it, d.slot, d.lv)">
           <div>
             <div class="wt-dp-icode">{{it.c}}</div>
             <div class="wt-dp-imeta">{{it.n}} · {{it.u}}<span v-if="it.t"> · 🧺 {{it.t}}</span></div>
           </div>
           <div class="wt-dp-iqty">{{fmt(it.a)}}</div>
+          <button v-if="moves" class="wt-mv" :aria-label="'Move '+it.c" title="Drag onto another level, or click to choose one" @click="actions.clickMove(it, d.slot, d.lv)">Move</button>
         </div>
 
         <div class="wt-divider"></div>
         <span class="wt-dp-sec">All {{l('Level', 1, d.slot.ws)}} — {{d.slot.label}}</span>
         <div v-for="lv2 in d.slot.levels" :key="lv2.wh"
-          :class="['wt-dp-lv', lvKey(d.slot,lv2)===store.selKey?'sel':'']"
+          :data-lv="lv2.wh" :class="['wt-dp-lv', lvKey(d.slot,lv2)===store.selKey?'sel':'']"
           @click="actions.clickLv(d.slot.wh, lv2.wh)">
           <div class="wt-dp-lv-hdr">
             <div class="wt-dp-lv-name">{{lv2.label}} — {{lv2.wh}}</div>
@@ -2877,6 +3031,7 @@ const ItemModal = defineComponent({
     truncated(){ return this.itemCount > this.items.length; },
     totalQty(){ const m={}; this.items.forEach(it=>{ m[it.u]=(m[it.u]||0)+(parseFloat(it.a)||0); }); return fmtUoms(m, 3); },
     totalVal(){ return this.items.reduce((s,it)=>s+(parseFloat(it.stock_value)||0),0); },
+    moves(){ return !!this.sl && actions.canMoveFrom(this.sl); },
     showTabs(){ return this.sl && this.sl.levels.length>1 && this.store.imKeepTabs; },
   },
   template: `
@@ -2932,7 +3087,8 @@ const ItemModal = defineComponent({
                 </tr>
                 <tr v-for="(it,i) in items" :key="it.c+'|'+(it.t||'')">
                   <td class="wt-im-idx">{{i+1}}</td>
-                  <td><a class="wt-im-icode" :href="'/app/item/'+encodeURIComponent(it.c)" target="_blank">{{it.c}}</a></td>
+                  <td><a class="wt-im-icode" :href="'/app/item/'+encodeURIComponent(it.c)" target="_blank">{{it.c}}</a>
+                    <button v-if="moves" class="wt-mv" :aria-label="'Move '+it.c" title="Drag onto another level, or click to choose one" @pointerdown="actions.dragItem($event, it, sl, lv)" @click="actions.clickMove(it, sl, lv)">Move</button></td>
                   <td class="wt-im-iname" :title="it.n||''">{{it.n||''}}</td>
                   <td class="wt-im-grp" :title="it.g||''">{{it.g||'—'}}</td>
                   <td><span class="wt-im-uom">{{it.u||''}}</span></td>
@@ -3809,7 +3965,7 @@ const View2D = defineComponent({
               </div>
               <div class="wt-g-bar"><i :style="{width:(c.st.fill||0)+'%', background:fillClr(c.st)}"></i></div>
               <div v-if="c.kind==='bay'" class="wt-2d-levels">
-                <div v-for="lv in [...c.slot.levels].reverse()" :key="lv.wh" class="wt-2d-lv-row" @click.stop="actions.open2DModalLevel(c.id, lv.wh)">
+                <div v-for="lv in [...c.slot.levels].reverse()" :key="lv.wh" :data-lv="lv.wh" class="wt-2d-lv-row" @click.stop="actions.open2DModalLevel(c.id, lv.wh)">
                   <div class="wt-2d-lv-dot" :style="{background:lvColor(lv)}"></div>
                   <span class="wt-g-chip sm" :style="{'--c':typeClr('Level')}">{{L('Level', false, c.ws)}}</span>
                   <div class="wt-2d-lv-name">{{lv.label.split('/').pop()}}</div>
@@ -3963,6 +4119,58 @@ const Toast = defineComponent({
     <div id="wt-toast" v-if="store.toast"
       :style="{background:{red:'#b91c1c',orange:'#c2410c',green:'#15803d'}[store.toast.indicator]||'#334155'}">
       {{store.toast.message}}
+    </div>
+  `,
+});
+
+const MoveItem = defineComponent({
+  name: 'MoveItem',
+  setup(){
+    const m = computed(()=> store.mv);
+    const places = computed(()=> !store.mv ? [] : store.slots.flatMap(slot=>slot.levels
+      .filter(lv=>lv.wh!==store.mv.lv.wh || store.mv.it.t)
+      .map(lv=>({wh:lv.wh, name:zoneLabel(slot)+slot.label+' · '+shortWh(lv.wh)}))));
+    const max = computed(()=>{
+      const mv=store.mv, i=mv && mv.info;
+      if (!i) return 0;
+      return i.has_batch_no && !i.has_serial_no ? (i.batches.find(b=>b.name===mv.batch)||{free:0}).free : i.free;
+    });
+    const qty = computed(()=> store.mv && store.mv.info && store.mv.info.has_serial_no ? store.mv.serials.length : parseFloat(store.mv && store.mv.qty)||0);
+    const ready = computed(()=> !!(store.mv && store.mv.info && store.mv.target && qty.value>0 && qty.value<=max.value));
+    const box = ref(null);
+    watch(()=>store.mv && store.mv.info, (i)=>{ if (i) nextTick(()=>{ const el=box.value && box.value.querySelectorAll('select,input')[store.mv && store.mv.target?1:0]; if (el) el.focus(); }); });
+    return { store, actions, m, places, max, qty, ready, box, fmt, shortWh };
+  },
+  template: `
+    <div v-if="store.mvDrag" class="wt-mv-chip" :style="{left:store.mvDrag.x+'px', top:store.mvDrag.y+'px'}">
+      <b>{{store.mvDrag.it.c}}</b><span>{{store.mvDrag.over ? '→ '+store.mvDrag.over.slot.label+' · '+store.mvDrag.over.lv.label : 'Drop it on a '+l('Level')}}</span>
+    </div>
+    <div v-if="m" id="wt-mv-ov" @click.self="store.mv=null">
+      <form id="wt-mv-box" ref="box" role="dialog" aria-modal="true" aria-label="Move item" @submit.prevent="ready && !m.saving && actions.doMove()">
+        <div class="wt-mv-h">Move {{m.it.c}}</div>
+        <div class="wt-mv-sub">{{m.it.n}} · from {{m.slot.label}} · {{m.lv.label}}<span v-if="m.it.t"> · tote {{m.it.t}}</span></div>
+        <div v-if="!m.info && !m.error" class="wt-mv-sub" role="status">Reading the stock…</div>
+        <template v-if="m.info">
+          <label>To
+            <select v-model="m.target" required><option value="" disabled>Choose a {{l('Level')}}</option><option v-for="p in places" :key="p.wh" :value="p.wh">{{p.name}}</option></select></label>
+          <fieldset v-if="m.info.has_serial_no"><legend>Serial nos ({{m.serials.length}} chosen)</legend>
+            <label v-for="s in m.info.serials" :key="s" class="chk"><input type="checkbox" :value="s" v-model="m.serials"> {{s}}</label></fieldset>
+          <template v-else>
+            <label v-if="m.info.has_batch_no">Batch
+              <select v-model="m.batch" required @change="m.qty=max"><option value="" disabled>Choose a batch</option>
+                <option v-for="b in m.info.batches" :key="b.name" :value="b.name" :disabled="!b.free">{{b.name}} · {{fmt(b.free)}} free{{b.expiry?' · expires '+b.expiry:''}}</option></select></label>
+            <label>Quantity ({{m.info.stock_uom}})<input type="number" inputmode="decimal" step="any" min="0" :max="max" v-model="m.qty" required></label>
+          </template>
+          <div class="wt-mv-sub">{{fmt(m.info.have)}} {{m.info.stock_uom}} here, {{fmt(m.info.free)}} free to move.<span v-if="m.info.free<m.info.have"> The rest is promised to orders, picks or holds.</span></div>
+          <div v-if="qty>max && (m.batch || !m.info.has_batch_no || m.info.has_serial_no)" class="wt-mv-err" role="alert">Only {{fmt(max)}} can be moved.</div>
+        </template>
+        <div v-if="m.error" class="wt-mv-err" role="alert">{{m.error}}</div>
+        <div class="wt-mv-sub">This posts a stock transfer in ERPNext.</div>
+        <div class="wt-mv-ft">
+          <button type="button" class="wt-setup-btn" @click="store.mv=null">Cancel</button>
+          <button class="wt-setup-btn wt-setup-btn-primary" :disabled="!ready || m.saving">{{m.saving ? 'Moving…' : 'Move'}}</button>
+        </div>
+      </form>
     </div>
   `,
 });
@@ -4176,13 +4384,14 @@ const SetupWizard = defineComponent({
 ───────────────────────────────────────────────────────────── */
 const App = defineComponent({
   name: 'WarehouseTheatreVue',
-  components: { Sidebar, TopBar, BottomBar, Tooltip, MapPanel, DetailPanel, ItemModal, ConfigModal, FloorPlanModal, WarehouseManageModal, WarehouseFormModal, WarehouseDeleteConfirm, View3D, View2D, Loading, AislePicker, SetupWizard, Toast },
+  components: { Sidebar, TopBar, BottomBar, Tooltip, MapPanel, DetailPanel, ItemModal, ConfigModal, FloorPlanModal, WarehouseManageModal, WarehouseFormModal, WarehouseDeleteConfirm, View3D, View2D, Loading, AislePicker, SetupWizard, MoveItem, Toast },
   setup(){
     onMounted(async ()=>{
       // Keyboard shortcuts
       document.addEventListener('keydown', e=>{
         if (e.key==='Escape' && appVisible()){
           if (store.searchOpen) { store.searchOpen=false; return; }
+          if (store.mv) { store.mv=null; return; }
           actions.closeDP();
           actions.closeCfg();
           actions.closeItemModal();
@@ -4213,7 +4422,7 @@ const App = defineComponent({
     return { store };
   },
   template: `
-    <div id="wt-app" :class="store.isDark?'dark':'light'">
+    <div id="wt-app" :class="[store.isDark?'dark':'light', store.mvDrag?'moving':'']">
       <template v-if="store.setupChecking">
         <div class="wt-loading" style="position:relative;height:100%">
           <div class="wt-spinner"></div>
@@ -4241,6 +4450,7 @@ const App = defineComponent({
         <WarehouseDeleteConfirm/>
         <AislePicker/>
         <SetupWizard v-if="store.setupOpen"/>
+        <MoveItem/>
         <Toast/>
         <Loading/>
       </template>

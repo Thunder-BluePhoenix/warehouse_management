@@ -4,6 +4,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from warehouse_management.api import move
 from warehouse_management.api import warehouse_3d as api
 from warehouse_management.api import warehouse_3d_setup as setup_api
 from warehouse_management.api.warehouse_3d import role_labels
@@ -21,6 +22,7 @@ WRITE_ENDPOINTS = [
 	api.delete_warehouse,
 	setup_api.apply_depth_mapping,
 	setup_api.create_layout,
+	move.move_item,
 ]
 
 
@@ -233,6 +235,21 @@ class TestWarehouse3DSecurity(IntegrationTestCase):
 		(slot,) = [g for g in api.get_warehouse_manage_list() if g.name == d.name]
 		self.assertEqual(slot.ws, two.name)
 		self.assertRaises(frappe.ValidationError, two.delete)  # still used by C
+
+	def test_the_full_screen_page_is_not_kept_by_browsers(self):
+		# it holds the session's token: a kept copy fails every call after the next sign-in
+		from frappe.utils import set_request
+		from frappe.website.serve import get_response
+
+		self.addCleanup(frappe.set_user, "Administrator")
+		self.addCleanup(setattr, frappe.local, "request", getattr(frappe.local, "request", None))
+		for user, status in (("Administrator", 200), ("Guest", 301)):
+			frappe.set_user(user)
+			frappe.local.response_headers.clear()
+			set_request(method="GET", path="warehouse-3d")
+			with patch.dict(frappe.conf, developer_mode=0):
+				self.assertEqual(get_response().status_code, status)
+			self.assertNotIn("Cache-Control", frappe.local.response_headers)
 
 	def test_one_default(self):
 		"""Making a WMS Settings the default unsets the old one; the default cannot be deleted."""
