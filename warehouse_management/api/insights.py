@@ -35,6 +35,7 @@ VIEW_FLAGS = {
 	"Expiry": "enable_expiry_view",
 	"Count Progress": "enable_count_view",
 	"Free to Sell": "enable_sellable_view",
+	"Vehicle Status": "enable_vehicle_yard",
 }
 ROWS = 50  # worst cases listed per Health Check section; the count covers all of them
 
@@ -407,6 +408,12 @@ def _expiry_text(days):
 	return _("Expires today") if not days else _("Expires in {0} days").format(days)
 
 
+def _vehicles(levels, level_of, settings):
+	from warehouse_management.api.yard import status_colors
+
+	return status_colors(levels, level_of, settings)
+
+
 _VIEWS = {
 	"Stock Value": _money,
 	"Safety": _safety,
@@ -415,6 +422,7 @@ _VIEWS = {
 	"Expiry": _expiry,
 	"Count Progress": _count_progress,
 	"Free to Sell": _sellable,
+	"Vehicle Status": _vehicles,
 }
 
 

@@ -56,10 +56,20 @@ fixtures = [
 # doctype_js = {"doctype" : "public/js/doctype.js"}
 doctype_js = {
 	"Warehouse": "public/js/warehouse.js",
-	"Purchase Receipt": "public/js/damage.js",
-	"Gate Entry": "public/js/damage.js",
+	"Purchase Receipt": ["public/js/damage.js", "public/js/audit.js"],
+	"Gate Entry": ["public/js/damage.js", "public/js/audit.js"],
 	"Delivery Trip": "public/js/delivery_trip.js",
+	"Stock Entry": "public/js/audit.js",
+	"Purchase Invoice": "public/js/audit.js",
+	"Delivery Note": "public/js/audit.js",
+	"Sales Invoice": "public/js/audit.js",
+	"Stock Reconciliation": "public/js/audit.js",
+	"Cycle Count": "public/js/audit.js",
+	"Validation Run": "public/js/audit.js",
 }
+# vehicles on the map, through the hooks other apps use too
+wm_location_badges = ["warehouse_management.api.yard.badges"]
+wm_location_search = ["warehouse_management.api.yard.search"]
 doctype_list_js = {"Sales Order": "public/js/sales_order_list.js"}
 
 # Jinja helpers for the WMS label print formats
@@ -68,6 +78,8 @@ jinja = {
 		"warehouse_management.labels.wm_qr_svg",
 		"warehouse_management.labels.wm_location_path",
 		"warehouse_management.labels.wm_label_size",
+		"warehouse_management.api.couriers.wm_barcode_svg",
+		"warehouse_management.api.couriers.wm_courier_label_size",
 	]
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
@@ -312,3 +324,20 @@ doc_events = {
 	"Sales Invoice": {"before_submit": "warehouse_management.api.quarantine.guard"},
 	"Stock Ledger Entry": {"on_submit": "warehouse_management.warehouse_rules.queue_viewer_refresh"},
 }
+
+# the audit trail and its signatures (api/audit.py): the function there is named after the event
+_vouchers = ("Stock Entry", "Delivery Note", "Sales Invoice")
+_vouchers += ("Purchase Receipt", "Purchase Invoice", "Stock Reconciliation")
+_audited = {
+	**dict.fromkeys(_vouchers, ("before_submit", "on_submit", "before_cancel", "on_cancel", "on_trash")),
+	"Cycle Count": ("on_update", "before_submit", "on_submit", "before_cancel", "on_cancel", "on_trash"),
+	"Gate Entry": ("before_cancel",),
+	"Validation Run": ("before_submit",),
+	"Storage Bin Movement": ("after_insert", "on_trash"),
+	**dict.fromkeys(("Warehouse", "Batch", "WMS Settings"), ("after_insert", "on_update", "on_trash")),
+}
+for _doctype, _events in _audited.items():
+	_own = doc_events.setdefault(_doctype, {})
+	for _event in _events:
+		_first = [_own[_event]] if _event in _own else []
+		_own[_event] = [*_first, f"warehouse_management.api.audit.{_event}"]

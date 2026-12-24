@@ -600,7 +600,17 @@ rect.wt-drop{stroke:#f59e0b!important;stroke-width:3px!important}
 .wt-g-legend i.ring{background:transparent;border:2px solid var(--c)}
 .wt-g-legend i.e{background:transparent;border:1px solid var(--wt-text3)}
 .wt-g-wrap{display:flex;flex-direction:column;height:100%}
-.wt-g-head,.wt-g-kpis,.wt-g-legend,.wt-g-grid{flex:none}
+.wt-g-head,.wt-g-kpis,.wt-g-legend,.wt-g-grid,.wt-b-racks{flex:none}
+.wt-b-racks{padding:4px 16px 24px}.wt-b-show{display:inline-flex;margin-bottom:8px}
+.wt-b-rack h3{font-size:14px;font-weight:700;color:var(--wt-text);margin:10px 0 6px}.wt-b-rack h3 span{font-size:12px;font-weight:500;color:var(--wt-text2);margin-left:10px}
+.wt-b-front{display:flex;align-items:flex-end;gap:6px;overflow-x:auto;padding-bottom:6px}
+.wt-b-col{display:flex;flex-direction:column;gap:4px;flex:none;min-width:104px;max-width:200px}
+.wt-b-bin{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;height:62px;padding:4px 8px;text-align:left;cursor:pointer;overflow:hidden;color:var(--wt-text);border:1px solid var(--c);border-left-width:6px;border-radius:6px;background:color-mix(in srgb,var(--c) 18%,var(--wt-bg2))}
+.wt-b-bin.empty{--c:var(--wt-border);border-style:dashed;border-left-width:1px;background:transparent;color:var(--wt-text3)}
+.wt-b-bin.dim{opacity:.2}.wt-b-bin:focus-visible{outline:2px solid var(--wt-accent);outline-offset:1px}
+.wt-b-bin small{font-size:10px;color:var(--wt-text2)}.wt-b-bin b,.wt-b-bin span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wt-b-bin b{font-size:13px;line-height:1.25}.wt-b-bin span{font-size:12px;color:var(--wt-text2)}
+.wt-b-name{font-size:11px;font-weight:700;text-align:center;color:var(--wt-text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wt-g-plan{position:relative;flex:1;min-height:300px;overflow:hidden}
 .wt-g-plan svg{width:100%;height:100%;display:block;touch-action:none;cursor:grab;user-select:none}
 .wt-g-plan svg:active{cursor:grabbing}
@@ -947,7 +957,7 @@ const store = reactive({
   whDeleting: false,
   whBayTypes: [],
   imAllItems: {},     // level warehouse -> full item list, loaded on demand
-  v2Mode: 'cards',  // 2D: cards (always where 2D opens) or plan
+  v2Mode: '',  // 2D: cards, plan or bins; '' until one is chosen: where 2D opens (mode() in View2D)
   searchHits: [],     // serial / batch / item hits across floors (server)
   searchOpen: false,
   toast: null,
@@ -4187,12 +4197,12 @@ const View2D = defineComponent({
     // infinite scroll: cards are drawn a page at a time, the next page once the end of the list scrolls into sight
     // a search glides the plan to the first bay it finds
     watch(hits, (h)=>{
-      if (!h || !h.size || store.v2Mode!=='plan') return;
+      if (!h || !h.size || mode.value!=='plan') return;
       nextTick(()=>{ const el=svgEl.value && [...svgEl.value.querySelectorAll('rect.wt-p-bay')].find(r=>h.has(r.getAttribute('data-bay'))); if (el) zoomTo(el); });
     });
     const PAGE=40, TILES=24, shown=ref(PAGE), more=ref(null);
     watch(()=>view.value && view.value.root.id, ()=>{ shown.value=PAGE; });
-    const io=new IntersectionObserver(es=>{ if (es.some(e=>e.isIntersecting) && view.value && shown.value<view.value.cards.length) shown.value+=PAGE; }, {rootMargin:'400px'});
+    const io=new IntersectionObserver(es=>{ if (es.some(e=>e.isIntersecting) && view.value && shown.value<(mode.value==='bins' ? racks.value : view.value.cards).length) shown.value+=PAGE; }, {rootMargin:'400px'});
     watch(more, (el, old)=>{ if (old) io.unobserve(old); if (el) io.observe(el); });
 
     function open(it){
@@ -4206,7 +4216,7 @@ const View2D = defineComponent({
       const nf = store.navFrom;
       if (store.curView!=='2d' || !nf || !view.value || view.value.root.id!==nf.to) return;  // still on the way up: wait for the parent
       store.navFrom = null;
-      if (store.v2Mode==='plan') return;
+      if (mode.value!=='cards') return;
       const i = view.value.cards.findIndex(c=>c.id===nf.from);
       if (i>=shown.value) shown.value = i+1;
       nextTick(()=>{
@@ -4217,6 +4227,36 @@ const View2D = defineComponent({
       });
     });
     function setMode(m){ store.v2Mode=m; }
+    // cards unless WMS Settings open the bins; the bins only where they are enabled
+    const bins = computed(()=> lay.value && prof(lay.value.root.ws).bins || null);
+    const mode = computed(()=>{ const m=store.v2Mode || (bins.value && bins.value.first ? 'bins' : 'cards'); return m==='bins' && !bins.value ? 'cards' : m; });
+
+    // ── the bins: each rack from the front, its slots side by side, the highest level on top ──
+    const binShow = ref('all');  // all, empty or stock
+    const racks = computed(()=>{
+      if (mode.value!=='bins' || !lay.value) return [];
+      const by={};
+      for (const f of Object.values(lay.value.nodes).filter(n=>n.type==='Floor'))
+        for (const sl of slotsUnder(f)) {
+          const zone=sl.zone_path||[];  // a floor without zones: its rows are the racks
+          const name=[f.id===lay.value.root.id && zone.length ? '' : f.label||shortWh(f.id), ...(zone.length ? zone : ['row '+((sl.row||0)+1)])].filter(Boolean).join(' › ');
+          (by[f.id+'\u0000'+name] ||= {name, ws:sl.ws, slots:[]}).slots.push(sl);
+        }
+      return Object.entries(by).sort((a,b)=>byName(a[1].name, b[1].name)).map(([key, r])=>{
+        r.slots.sort((a,b)=>byName(a.label||a.wh, b.label||b.wh));
+        const lvs=r.slots.flatMap(s=>s.levels);
+        return {key, ...r, total:lvs.length, used:lvs.filter(lvHasStock).length};
+      });
+    });
+    function binText(lv){
+      const its=(lv.items||[]).filter(i=>i.a>0), one=its[0];
+      if (!one) return lvHasStock(lv) ? lvQty(lv) : '';
+      const what=bins.value.shows;
+      if (what==='Quantity') return lvQty(lv);
+      const name=what==='Item Name' ? one.n||one.c : one.c;
+      return its.length>1 ? name+' +'+(its.length-1) : lvTag(lv)||name;
+    }
+    const binHit = (lv, sl)=> (!hits.value || hits.value.has(sl.wh)) && (binShow.value==='all' || lvHasStock(lv)===(binShow.value==='stock'));
     function fillClr(st){ return st.fill==null ? 'var(--wt-border)' : FCH(st.fill); }
     function lvColor(lv){ const p=lvPaint(lv); return p.on?p.hex:'var(--wt-border)'; }
     function lvQty(lv){ return fmtUoms(qtyByUom([lv]), 1); }
@@ -4227,7 +4267,7 @@ const View2D = defineComponent({
     const ppm = ref(0); let ppmT=0;
     function measure(){ const r=svgEl.value && svgEl.value.getBoundingClientRect(); if (r && r.width) ppm.value=Math.min(r.width/vb.w, r.height/vb.h); }
     const remeasure=()=>{ clearTimeout(ppmT); ppmT=setTimeout(measure, 120); };
-    watch(()=>[vb.w, vb.h, store.v2Mode, store.curView], remeasure);
+    watch(()=>[vb.w, vb.h, mode.value, store.curView], remeasure);
     window.addEventListener('resize', remeasure);
     const readable=(size, px)=> !ppm.value || size*ppm.value>=px;
     function fit(smooth){
@@ -4395,13 +4435,13 @@ const View2D = defineComponent({
       if (id && id!==lay.value.root.id && lay.value.nodes[id]) open(nodeItem(lay.value.nodes[id]));
     }
 
-    return { pinsAt, store, actions, view, flash, open, setMode, fillClr, lvColor, lvQty, lvTag, lvHasStock, typeClr, typeName, shortWh, fmtUoms, qtyByUom,
+    return { pinsAt, store, actions, view, flash, open, setMode, mode, bins, binShow, racks, binText, binHit, lvShort, lvPaint, fillClr, lvColor, lvQty, lvTag, lvHasStock, typeClr, typeName, shortWh, fmtUoms, qtyByUom,
       TYPE_CLR, prof, legendItems, lvNote, toneBg, shown, more, TILES, svgEl, vb, planSvg, selItem, fit, onWheel, onDown, onMove, onUp, onLeave, onClick, onDbl, hover, zoomBy, scaleBar, sel };
   },
   template: `
     <div id="wt-view2d" :style="{display:store.curView==='2d'?'block':'none'}">
       <div v-if="!view" class="wt-g-empty">Pick a warehouse in the tree.</div>
-      <div v-else :class="['wt-g-wrap', store.v2Mode!=='plan'?'cards':'']">
+      <div v-else :class="['wt-g-wrap', mode!=='plan'?'cards':'']">
         <NavBar v-if="store.curView==='2d'" where="2d"/>
         <div class="wt-g-head">
           <div class="wt-g-title">
@@ -4409,8 +4449,9 @@ const View2D = defineComponent({
             <span class="wt-g-chip" :style="{'--c':typeClr(view.root.type)}">{{typeName(view.root.type, view.root.ws, view.root.isGroup)}}</span>
           </div>
           <div class="wt-g-modes">
-            <button :class="{on:store.v2Mode!=='plan'}" @click="setMode('cards')">▦ Cards</button>
-            <button :class="{on:store.v2Mode==='plan'}" @click="setMode('plan')">⌗ Plan</button>
+            <button :class="{on:mode==='cards'}" @click="setMode('cards')">▦ Cards</button>
+            <button :class="{on:mode==='plan'}" @click="setMode('plan')">⌗ Plan</button>
+            <button v-if="bins" :class="{on:mode==='bins'}" @click="setMode('bins')">▤ Bins</button>
           </div>
         </div>
         <div v-if="view.kpis.length" class="wt-g-kpis">
@@ -4424,7 +4465,29 @@ const View2D = defineComponent({
           <span><i class="e"></i>Empty</span>
         </div>
 
-        <div v-if="store.v2Mode!=='plan'" :key="view.root.id" :class="['wt-g-grid', store.navDir?'go-'+store.navDir:'']">
+        <div v-if="mode==='bins'" :key="'b'+view.root.id" class="wt-b-racks">
+          <div class="wt-g-modes wt-b-show">
+            <button v-for="(t,k) in {all:'All', empty:'Empty', stock:'With stock'}" :key="k" :class="{on:binShow===k}" @click="binShow=k">{{t}}</button>
+          </div>
+          <div v-if="!racks.length" class="wt-g-empty">No {{l('Slot', true, view.root.ws)}} inside {{view.root.label}}.</div>
+          <section v-for="r in racks.slice(0, shown)" :key="r.key" class="wt-b-rack">
+            <h3>{{r.name}}<span>{{r.total-r.used}} of {{r.total}} empty</span></h3>
+            <div class="wt-b-front">
+              <div v-for="sl in r.slots" :key="sl.wh" class="wt-b-col">
+                <button v-for="lv in [...sl.levels].reverse()" :key="lv.wh" :data-lv="lv.wh" :class="['wt-b-bin', lvPaint(lv).on?'':'empty', binHit(lv, sl)?'':'dim']"
+                  :style="lvPaint(lv).on?{'--c':lvPaint(lv).hex}:null" @click="actions.open2DModalLevel(sl.wh, lv.wh)"
+                  :title="(sl.label||shortWh(sl.wh))+' › '+lvShort(lv, sl)+' · '+(lvHasStock(lv)?fmtUoms(qtyByUom([lv]), 3):'Empty')+(lvNote(lv)?' · '+lvNote(lv):'')">
+                  <small>{{lvShort(lv, sl)}}<template v-if="pinsAt(lv.wh).length"> ⚠</template></small>
+                  <b>{{binText(lv)||'—'}}</b>
+                  <span v-if="lvHasStock(lv) && bins.shows!=='Quantity'">{{lvQty(lv)}}</span>
+                </button>
+                <div class="wt-b-name">{{sl.label||shortWh(sl.wh)}}</div>
+              </div>
+            </div>
+          </section>
+          <div v-if="shown<racks.length" ref="more" class="wt-g-zone wt-g-loadmore">Showing {{shown}} of {{racks.length}} · scroll for more</div>
+        </div>
+        <div v-else-if="mode!=='plan'" :key="view.root.id" :class="['wt-g-grid', store.navDir?'go-'+store.navDir:'']">
           <div v-if="!view.cards.length" class="wt-g-empty">Nothing inside {{view.root.label}}.</div>
           <template v-for="(c,i) in view.cards.slice(0, shown)" :key="c.id">
             <div v-if="c.group && c.group!==(view.cards[i-1]||{}).group" class="wt-g-zone">{{c.group}}<span>{{view.counts[c.group]}}</span></div>
