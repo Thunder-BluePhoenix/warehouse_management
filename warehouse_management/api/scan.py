@@ -163,6 +163,10 @@ def putaway(source_warehouse: str, lines: str | list):
 	lines: [{item_code, qty, target, serial_no?, batch_no?}]"""
 	if isinstance(lines, str):
 		lines = json.loads(lines)
+	return {"stock_entry": post_transfer(source_warehouse, lines, _("Put-away (WMS Scan)"))}
+
+
+def post_transfer(source_warehouse, lines, remarks):
 	if not lines:
 		frappe.throw(_("Nothing to put away."))
 	company = frappe.db.get_value("Warehouse", source_warehouse, "company")
@@ -188,13 +192,13 @@ def putaway(source_warehouse: str, lines: str | list):
 			"doctype": "Stock Entry",
 			"stock_entry_type": "Material Transfer",
 			"company": company,
-			"remarks": _("Put-away (WMS Scan)"),
+			"remarks": remarks,
 			"items": rows,
 		}
 	)
 	entry.insert()
 	entry.submit()
-	return {"stock_entry": entry.name}
+	return entry.name
 
 
 # ── picking ────────────────────────────────────────────────
@@ -206,6 +210,21 @@ def _draft_pick_list(pick_list, ptype="write"):
 	if doc.docstatus != 0:
 		frappe.throw(_("Pick List {0} is already submitted.").format(pick_list))
 	return doc
+
+
+def wave_enabled(warehouse):
+	return bool(settings_for(warehouse).get("enable_wave_picking"))
+
+
+def _merge_orders(rows):
+	"""A wave is one walk: what several orders need of an item in one place is one stop."""
+	stops = {}
+	for r in rows:
+		stop = stops.setdefault((r["item_code"], r["warehouse"], r["batch_no"]), {**r, "qty": 0, "picked": 0})
+		stop["qty"] += r["qty"]
+		stop["picked"] += r["picked"]
+		stop.setdefault("orders", set()).add(r["sales_order"])
+	return [{**s, "orders": len(s["orders"])} for s in stops.values()]
 
 
 @frappe.whitelist()
@@ -253,6 +272,7 @@ def get_pick(pick_list: str):
 				"slot_label": loc.get("slot_label"),
 				"serial_no": r.serial_no,
 				"batch_no": r.batch_no,
+				"sales_order": r.sales_order,
 				"_order": (
 					loc.get("floor_name") or "",
 					slot_pos.get(loc.get("slot"), (0, 0)),
@@ -262,13 +282,23 @@ def get_pick(pick_list: str):
 			}
 		)
 	rows.sort(key=lambda x: x.pop("_order"))
-	return {"name": doc.name, "customer": doc.customer, "purpose": doc.purpose, "rows": rows}
+	orders = len({r["sales_order"] for r in rows if r["sales_order"]})
+	if orders > 1 and wave_enabled(doc.parent_warehouse or doc.locations[0].warehouse):
+		rows = _merge_orders(rows)
+	return {
+		"name": doc.name,
+		"customer": doc.customer,
+		"purpose": doc.purpose,
+		"orders": orders,
+		"emails_customer": _emails_customer(doc),
+		"rows": rows,
+	}
 
 
 @frappe.whitelist(methods=["POST"])
 def record_pick(pick_list: str, code: str, qty: float = 1, warehouse: str | None = None):
 	"""One scan while picking: an item, serial or batch, optionally at a scanned level/tote (`warehouse`).
-	Adds to the first matching row that still needs it."""
+	Adds to the first matching row that still needs it, and on to the next orders that need the same thing there."""
 	doc = _draft_pick_list(pick_list)
 	scanned = resolve(code)
 	if scanned["kind"] not in ("item", "serial", "batch"):
@@ -311,6 +341,14 @@ def record_pick(pick_list: str, code: str, qty: float = 1, warehouse: str | None
 		row.batch_no = scanned["batch_no"]
 		row.use_serial_batch_fields = 1
 	row.picked_qty = flt(row.picked_qty) + take
+	for other in rows[1:]:
+		qty -= take
+		if qty <= 0:
+			break
+		take = 0
+		if (other.warehouse, other.batch_no) == (row.warehouse, row.batch_no):
+			take = min(qty, flt(other.stock_qty) - flt(other.picked_qty))
+			other.picked_qty = flt(other.picked_qty) + take
 	doc.pick_manually = 1  # keep the rows as picked; don't let ERPNext re-plan locations on save
 	doc.save()
 	return {"row": row.name, "picked": row.picked_qty, "qty": row.stock_qty}
@@ -370,7 +408,13 @@ def finish_pick(pick_list: str):
 			pluck="parent",
 			distinct=True,
 		)
-	return {"pick_list": doc.name, "short": short, "notified": notified, "delivery_notes": delivery_notes}
+	return {
+		"pick_list": doc.name,
+		"short": short,
+		"notified": notified,
+		"delivery_notes": delivery_notes,
+		"sort": len(delivery_notes) > 1 and wave_enabled(doc.parent_warehouse or doc.locations[0].warehouse),
+	}
 
 
 def _short_against_orders(pick):
@@ -381,6 +425,9 @@ def _short_against_orders(pick):
 	this_pick = {}
 	for r in pick.locations:
 		this_pick[r.sales_order_item] = this_pick.get(r.sales_order_item, 0) + flt(r.picked_qty)
+	# a bundle's rows are its parts: count the whole bundles they make, as ERPNext does for the order
+	for line, parts in pick._get_product_bundle_qty_map(pick._get_product_bundles()).items():
+		this_pick[line] = pick._compute_picked_qty_for_bundle(line, parts)
 	short = []
 	for line in frappe.get_all(
 		"Sales Order Item",
@@ -404,11 +451,15 @@ def _short_against_orders(pick):
 	return short
 
 
-def _tell_customers(pick, short):
-	"""A comment on each Sales Order with a short pick, and (if enabled) an email to its contact."""
+def _emails_customer(pick):
 	# ponytail: a pick follows the settings of its first location; split per location if picks span sites
 	first = pick.get("locations")[0].warehouse if pick.get("locations") else pick.get("parent_warehouse")
-	send = settings_for(first).notify_customer_on_short_pick
+	return bool(settings_for(first).notify_customer_on_short_pick)
+
+
+def _tell_customers(pick, short):
+	"""A comment on each Sales Order with a short pick, and (if enabled) an email to its contact."""
+	send = _emails_customer(pick)
 	by_order = {}
 	for line in short:
 		if line["sales_order"]:
@@ -526,7 +577,7 @@ def _draft_delivery_note(delivery_note, ptype="read"):
 	return note
 
 
-def _open_package(delivery_note):
+def open_package(delivery_note):
 	"""The package being filled: a draft Packing Slip for this Delivery Note."""
 	name = frappe.db.get_value(
 		"Packing Slip", {"delivery_note": delivery_note, "docstatus": 0}, "name", order_by="creation desc"
@@ -534,14 +585,64 @@ def _open_package(delivery_note):
 	return frappe.get_doc("Packing Slip", name) if name else None
 
 
+def in_package(package):
+	"""{Delivery Note Item or Packed Item: qty in this package}"""
+	out = {}
+	for row in package.items if package else []:
+		line = row.dn_detail or row.pi_detail
+		out[line] = out.get(line, 0) + flt(row.qty)
+	return out
+
+
+def pack_lines(note):
+	"""What goes in the boxes: a product bundle's parts instead of the bundle, as in ERPNext's Packing Slip."""
+	bundles = {part.parent_detail_docname for part in note.packed_items}
+	return [r for r in note.items if r.name not in bundles] + list(note.packed_items)
+
+
+def line_matches(line, scanned):
+	"""Is the scanned item, batch or serial no the one this Delivery Note line ships?"""
+	if line.item_code != scanned["item_code"]:
+		return False
+	if scanned.get("batch_no") and line.batch_no != scanned["batch_no"]:
+		return False
+	serials = [s.strip() for s in (line.serial_no or "").splitlines() if s.strip()]
+	return not scanned.get("serial_no") or not serials or scanned["serial_no"] in serials
+
+
+def put_in_package(note, line, qty):
+	"""Add to the open package of a Delivery Note, starting one if none is open."""
+	package = open_package(note.name)
+	if not package:
+		package = frappe.new_doc("Packing Slip")
+		package.delivery_note = note.name
+		package.from_case_no = package.get_recommended_case_no()
+	link = "pi_detail" if line.doctype == "Packed Item" else "dn_detail"
+	row = next((r for r in package.items if r.get(link) == line.name), None)
+	if row:
+		row.qty = flt(row.qty) + qty
+	else:
+		package.append(
+			"items",
+			{
+				"item_code": line.item_code,
+				"item_name": line.item_name,
+				"batch_no": line.batch_no,
+				"qty": qty,
+				"stock_uom": line.uom,  # as ERPNext maps it: the quantity is in the delivery's unit
+				link: line.name,
+			},
+		)
+	package.save()  # Packing Slip permissions; ERPNext checks the quantities against the Delivery Note
+	return package
+
+
 @frappe.whitelist()
 def get_pack(delivery_note: str):
 	"""Lines still to pack (ordered, packed in closed packages, in the open package) and the open package."""
 	note = _draft_delivery_note(delivery_note)
-	package = _open_package(delivery_note)
-	in_package = {}
-	for row in package.items if package else []:
-		in_package[row.dn_detail] = in_package.get(row.dn_detail, 0) + flt(row.qty)
+	package = open_package(delivery_note)
+	packing = in_package(package)
 	return {
 		"name": note.name,
 		"customer": note.customer,
@@ -553,10 +654,10 @@ def get_pack(delivery_note: str):
 				"batch_no": r.batch_no,
 				"qty": flt(r.qty),
 				"packed": flt(r.packed_qty),
-				"in_package": in_package.get(r.name, 0),
+				"in_package": packing.get(r.name, 0),
 				"uom": r.uom,
 			}
-			for r in note.items
+			for r in pack_lines(note)
 		],
 	}
 
@@ -570,22 +671,12 @@ def pack_scan(delivery_note: str, code: str, qty: float = 1):
 		frappe.throw(_("Scan the item, serial no or batch you are packing."))
 	qty = 1 if scanned["kind"] == "serial" else (flt(qty) or 1)
 
-	package = _open_package(delivery_note)
-	if not package:
-		package = frappe.new_doc("Packing Slip")
-		package.delivery_note = delivery_note
-		package.from_case_no = package.get_recommended_case_no()
-	in_package = {}
-	for row in package.items:
-		in_package[row.dn_detail] = in_package.get(row.dn_detail, 0) + flt(row.qty)
-
+	packing = in_package(open_package(delivery_note))
 	line = next(
 		(
 			r
-			for r in note.items
-			if r.item_code == scanned["item_code"]
-			and (not scanned.get("batch_no") or r.batch_no == scanned["batch_no"])
-			and flt(r.qty) - flt(r.packed_qty) - in_package.get(r.name, 0) >= qty
+			for r in pack_lines(note)
+			if line_matches(r, scanned) and flt(r.qty) - flt(r.packed_qty) - packing.get(r.name, 0) >= qty
 		),
 		None,
 	)
@@ -594,22 +685,7 @@ def pack_scan(delivery_note: str, code: str, qty: float = 1):
 			_("{0} is not on this delivery, or is already packed.").format(frappe.bold(scanned["code"])),
 			title=_("Not to pack"),
 		)
-	row = next((r for r in package.items if r.dn_detail == line.name), None)
-	if row:
-		row.qty = flt(row.qty) + qty
-	else:
-		package.append(
-			"items",
-			{
-				"item_code": line.item_code,
-				"item_name": line.item_name,
-				"batch_no": line.batch_no,
-				"qty": qty,
-				"stock_uom": line.stock_uom,
-				"dn_detail": line.name,
-			},
-		)
-	package.save()  # Packing Slip permissions; ERPNext checks the quantities against the Delivery Note
+	package = put_in_package(note, line, qty)
 	return {"package": package.from_case_no, "packing_slip": package.name}
 
 
@@ -617,7 +693,7 @@ def pack_scan(delivery_note: str, code: str, qty: float = 1):
 def close_package(delivery_note: str, gross_weight: float = 0):
 	"""Seal the open package (submit its Packing Slip); the next scan starts the next package."""
 	_draft_delivery_note(delivery_note)
-	package = _open_package(delivery_note)
+	package = open_package(delivery_note)
 	if not package or not package.items:
 		frappe.throw(_("There is no open package with items in it."))
 	if flt(gross_weight):

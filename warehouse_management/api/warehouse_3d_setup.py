@@ -3,11 +3,14 @@ from collections import Counter
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 
 from warehouse_management.api.warehouse_3d import (
 	ROLES,
 	TOTE,
+	_build_locations,
 	_get_doc_for_write,
+	_location_plan,
 	_require_edit_permission,
 	_require_view_permission,
 )
@@ -15,9 +18,9 @@ from warehouse_management.api.warehouse_3d import (
 
 @frappe.whitelist()
 def is_setup_complete():
-	"""True if at least one warehouse already has wt_warehouse_type assigned."""
+	"""True once there is a Floor: without one the map has nothing to draw."""
 	_require_view_permission()
-	return bool(frappe.db.exists("Warehouse", {"wt_warehouse_type": ["is", "set"]}))
+	return bool(frappe.db.exists("Warehouse", {"wt_warehouse_type": "Floor", "disabled": 0}))
 
 
 def _list_warehouses(company, fields):
@@ -134,3 +137,100 @@ def get_setup_summary():
 		limit_page_length=0,
 	)
 	return dict(Counter(rows))
+
+
+@frappe.whitelist(methods=["POST"])
+def create_layout(
+	company: str,
+	building: str,
+	floor: str,
+	bays: str,
+	rows: int,
+	tiers: int,
+	uom: str | None = None,
+	capacity: float = 0,
+	preview: int = 0,
+):
+	"""Start from nothing: a Building (or one that is already there), a new Floor in it, and its racks, one Slot per
+	bay and row with one Level per tier. `preview` creates nothing and returns the counts, or what is in the way."""
+	_require_edit_permission()
+	frappe.has_permission("Warehouse", "create", throw=True)
+	building, floor = (building or "").strip(), (floor or "").strip()
+	try:
+		plan = _location_plan(bays, cint(tiers), cint(rows), "{bay}{tier}{row:02d}", "{bay}-{row:02d}")
+		parent = _check_layout(company, building, floor, plan)
+	except frappe.ValidationError as e:
+		if not cint(preview):
+			raise
+		frappe.clear_last_message()  # shown in the form while typing, not as a dialog
+		return {"problem": str(e)}
+	levels = sum(len(names) for *_x, names in plan)
+	if cint(preview):
+		sample = plan[0][3][:2] + plan[-1][3][-1:]
+		return {"slots": len(plan), "levels": levels, "sample": sample, "new_building": not parent}
+
+	def make(name, role, under):
+		return (
+			frappe.get_doc(
+				doctype="Warehouse",
+				warehouse_name=name,
+				company=company,
+				parent_warehouse=under,
+				is_group=1,
+				wt_warehouse_type=role,
+			)
+			.insert()
+			.name
+		)
+
+	root = frappe.db.get_value(
+		"Warehouse", {"company": company, "is_group": 1, "parent_warehouse": ["in", ["", None]]}
+	)
+	parent = parent or make(building, "Building", root)
+	new_floor = make(floor, "Floor", parent)
+	made = _build_locations(new_floor, company, plan, levels, uom, capacity)
+	return {
+		"building": parent,
+		"floor": new_floor,
+		"slots": len(plan),
+		"levels": levels,
+		"queued": made.get("queued"),
+	}
+
+
+def _check_layout(company, building, floor, plan):
+	"""The Building to build in when it exists already, else None. Throws when a name is taken: a warehouse name is
+	used once per company, and racks must not end up mixed into another floor."""
+	if not building or not floor:
+		frappe.throw(_("Name the building and the floor."))
+	names = [n for _bay, _row, slot, levels in plan for n in (slot, *levels)]
+	if len({n.lower() for n in [building, floor, *names]}) < len(names) + 2:
+		frappe.throw(
+			_(
+				"Two locations would get the same name. Use each rack name once, and other names for the building and floor."
+			)
+		)
+	existing = {
+		w.warehouse_name.lower(): w
+		for w in frappe.get_all(
+			"Warehouse",
+			filters={"company": company},
+			fields=["name", "warehouse_name", "wt_warehouse_type", "is_group", "disabled"],
+			limit_page_length=0,
+		)
+	}
+	old = existing.get(building.lower())
+	if old and (old.wt_warehouse_type != "Building" or not old.is_group or old.disabled):
+		frappe.throw(
+			_("{0} exists already and is not a building in use. Choose another name.").format(building)
+		)
+	if floor.lower() in existing:
+		frappe.throw(_("{0} exists already. Choose another floor name.").format(floor))
+	taken = [n for n in names if n.lower() in existing]
+	if taken:
+		frappe.throw(
+			_("{0} exists already in this company. Use other rack names, for example E-H or 1-4.").format(
+				taken[0]
+			)
+		)
+	return old and old.name

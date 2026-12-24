@@ -4,13 +4,24 @@ A storage layer on top of ERPNext's Warehouse tree and stock ledger. It works on
 
 **Layout.** Tag warehouses with a role: **Building → Floor → Zone → Slot → Level**. Zones nest to any depth (zone › aisle › rack), so the tree grows with the business. A Level is one storage level or bay. Each Floor draws as **Rack** (levels stacked on a pillar) or **Parking** (bays side by side on the ground).
 
+**Setup.** The map opens a wizard until there is a Floor. *Create a new layout* builds a building, a floor and its racks from a few numbers, with a preview of the names first; *Use my existing warehouses* maps an existing tree to roles. Later floors: *New floor with racks* in the map's sidebar.
+
 **Generate Locations** (Warehouse form of a Floor or Zone): build a rack layout in one go from bays, tiers and rows, named by a pattern (default `A120` = bay A, tier 1, row 20). It shows a preview, and can be re-run to extend a layout.
 
 **3D/2D view** (`/app/warehouse-3d` in desk, `/warehouse-3d` standalone):
 - Fill per level is the highest of its UOM capacities and its weight limit. Over 100 % shows as *Over*; stock with no capacity set shows as *No capacity*.
 - Search by item, **serial no** or **batch** across all floors; a hit opens its floor and level.
 - Refreshes live when stock posts (realtime in desk, 30-second poll standalone).
-- Edit floor plans, slot positions, capacities and warehouses; a setup wizard maps an existing tree to roles.
+- Edit floor plans, slot positions, capacities and warehouses.
+
+**Features you switch on** (WMS Settings, *Features* tab). All off by default; each warehouse follows its own WMS Settings, and the server refuses what is off:
+- **Colour by**: a list on the map that colours levels by stock value, safety (overloaded, heavy and high), traffic, idle stock or expiry instead of fill. Stock value shows only to the roles you choose.
+- **Warehouse Health Check** (`/app/wms-health`): idle stock, expired or expiring batches, levels over their limit and locations not counted lately, worst first. A location opens on the map. The first two work on any ERPNext warehouse, without a rack layout.
+- **Replenishment**: a *Refill Rule* gives an item its picking level, a minimum and a maximum. When the level falls to the minimum, the *Refill* task in WMS Scan lists what to bring and from where, and keeps it listed until the level is full. Stock comes from the same building: the batch that expires first, then the same floor, then the smallest remainder. Expired batches, other picking levels of the item, and stock promised to orders, holds or open Pick Lists are left alone. Rules can be loaded with Data Import.
+- **Wave picking**: tick several orders in the Sales Order list, then *Actions > Create Wave*. They become one ERPNext Pick List, and the order due first gets the stock first. Orders that are closed, reserved, out of stock or already on an open Pick List are left out, with the reason. Items with a Refill Rule are taken from their picking level first, if Replenishment is on. A wave holds up to 50 orders.
+- **Item History**: the *Where did it go?* task in WMS Scan shows the whole story of an item, serial no or batch. It reads records that already exist and stores nothing. Choose in WMS Settings which roles see who did it (Stock Manager and System Manager when none is chosen). People see only the warehouses they may see.
+- **Moving Items on the Map**: open a level on the 3D map or in 2D, then drag an item onto another level, or press *Move* and choose one. Confirm the quantity (and the batch or serial nos) and it is posted as a Material Transfer. Stock promised to orders, open Pick Lists or holds stays where it is, the target's bay-type and weight rules apply, and only users who may submit Stock Entries can move. Open a building to move between its floors.
+- **Demo Warehouse**: creates a sample rack hall with stock and totes in its own company, *WMS Demo*, and removes it again. The Expiry view needs batches enabled in Stock Settings.
 
 **Rules on stock postings** (Stock Entry, Purchase Receipt, Purchase Invoice, Stock Reconciliation):
 - **Bay Type**: an Item with a *Required Bay Type* may only go into levels of that type.
@@ -22,9 +33,12 @@ A storage layer on top of ERPNext's Warehouse tree and stock ledger. It works on
 **WMS Scan** (`/app/wms-scan`, for phones and scanners):
 - **Put away**: scan the item, then a level or tote. It suggests a place from Putaway Rules or where the item already is, and posts one Material Transfer.
 - **Move tote**: scan the tote, then its new location.
-- **Pick**: work through an ERPNext Pick List in walking order. Finishing ships what was picked, drafts the Delivery Note, and tells the customer by comment and email what is not in this shipment.
-- **Pack**: scan a draft Delivery Note's items into packages; *Close Package* turns each into a submitted Packing Slip.
+- **Refill** (when Replenishment is on): scan the place on the list, the item, then its picking level. Each trip posts one Material Transfer; a level cannot be filled above its maximum.
+- **Pick**: work through an ERPNext Pick List in walking order. Finishing ships what was picked, drafts the Delivery Note, and writes a comment on the Sales Order with what is not in this shipment. *Email Customer on Short Pick* in WMS Settings also emails the customer (off by default). In a wave, what several orders need from one place is one stop.
+- **Sort** (when Wave picking is on): after a wave is picked, scan what is in your hand and the screen says how many go in which box, one box per Delivery Note. It packs as it goes; *Close Box* submits the Packing Slip. Anything no box needs is flagged to go back to stock. It counts in pieces, also for a line sold by the box. For a product bundle, scan its parts.
+- **Pack**: scan a draft Delivery Note's items into packages; *Close Package* turns each into a submitted Packing Slip. For a product bundle, scan its parts.
 - **Count**: scan a location or tote, then everything on it, for a Cycle Count.
+- **Where did it go?** (when Item History is on): scan an item, serial no or batch to see where it is now and when it was received, moved, picked, counted and shipped, newest first, also while it travelled in a tote. Counts show once they are approved.
 
 **Cycle Count.** Count a floor, zone, slot or single level (totes included). The count is blind: counters never see expected quantities (they are at permission level 1, which only Stock Manager reads). *Send for Approval* re-reads the stock at that moment; someone other than the counter approves, and approval posts one Stock Reconciliation, dated at the count, for the rows that differ.
 

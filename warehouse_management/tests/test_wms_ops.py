@@ -195,10 +195,32 @@ class TestWmsOperations(WMTestCase):
 
 	# ── scan: picking ───────────────────────────────────────
 
+	def test_short_pick_emails_nobody_unless_switched_on(self):
+		from erpnext.selling.doctype.sales_order.sales_order import create_pick_list
+
+		self.assertFalse(frappe.new_doc("WMS Settings").notify_customer_on_short_pick)
+		_floor, _slot, (level, _other) = self.floor_with_levels("_WO Quiet")
+		self.settings(notify_customer_on_short_pick=0)
+		part = self.item("_WO Quiet Part")
+		self.receive(part, level.name, qty=1)
+		order = self.sales_order(part, 2, level.name)
+		order.db_set("contact_email", "buyer@example.com")
+		pick = create_pick_list(order.name)
+		pick.insert()
+		scan.record_pick(pick.name, part, qty=1, warehouse=level.name)
+		self.assertFalse(scan.get_pick(pick.name)["emails_customer"])
+		with patch("frappe.sendmail") as sendmail:
+			self.assertEqual(scan.finish_pick(pick.name)["notified"], [])
+		sendmail.assert_not_called()
+		self.assertTrue(
+			frappe.db.exists("Comment", {"reference_name": order.name, "content": ["like", "%Short pick%"]})
+		)
+
 	def test_short_pick_ships_what_was_picked_and_tells_the_customer(self):
 		from erpnext.selling.doctype.sales_order.sales_order import create_pick_list
 
 		_floor, _slot, (level, _other) = self.floor_with_levels("_WO Pick")
+		self.settings(notify_customer_on_short_pick=1)
 		part = self.item("_WO Pick Part")
 		self.receive(part, level.name, qty=3)
 		order = self.sales_order(part, 5, level.name)

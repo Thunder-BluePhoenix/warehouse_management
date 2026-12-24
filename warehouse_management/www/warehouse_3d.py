@@ -1,3 +1,5 @@
+# This file's name needs the underscore: Frappe looks for that, and with a hyphen it never ran. The page holds the
+# session's token, so a browser must not keep it.
 no_cache = 1
 
 

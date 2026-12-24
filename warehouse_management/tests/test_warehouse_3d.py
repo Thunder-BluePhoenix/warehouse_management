@@ -4,6 +4,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from warehouse_management.api import move
 from warehouse_management.api import warehouse_3d as api
 from warehouse_management.api import warehouse_3d_setup as setup_api
 from warehouse_management.api.warehouse_3d import role_labels
@@ -20,6 +21,8 @@ WRITE_ENDPOINTS = [
 	api.update_warehouse,
 	api.delete_warehouse,
 	setup_api.apply_depth_mapping,
+	setup_api.create_layout,
+	move.move_item,
 ]
 
 
@@ -67,7 +70,9 @@ class TestWarehouse3DSecurity(IntegrationTestCase):
 	def test_write_endpoints_are_post_only(self):
 		# GET skips CSRF validation in Frappe, so state-changing endpoints must refuse it.
 		for fn in WRITE_ENDPOINTS:
-			self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[fn], ["POST"], fn.__name__)
+			self.assertEqual(
+				list(frappe.allowed_http_methods_for_whitelisted_func[fn]), ["POST"], fn.__name__
+			)
 
 	def test_rename_only_update_keeps_layout_and_capacity(self):
 		slot = self._make("_WT Test Slot", "Slot")
@@ -164,6 +169,45 @@ class TestWarehouse3DSecurity(IntegrationTestCase):
 		)
 		self.assertGreaterEqual(setup_api.get_setup_summary().get("Level", 0), 1)
 
+	def test_setup_is_open_until_there_is_a_floor(self):
+		frappe.db.savepoint("floors")  # the other tests keep theirs
+		self.addCleanup(frappe.db.rollback, save_point="floors")
+		frappe.db.set_value("Warehouse", {"wt_warehouse_type": "Floor"}, "wt_warehouse_type", "")
+		building = self._make("_WT Only B", "Building")
+		self.assertFalse(setup_api.is_setup_complete())
+		self._make("_WT First F", "Floor", parent=building.name)
+		self.assertTrue(setup_api.is_setup_complete())
+
+	def test_setup_wizard_creates_a_new_layout(self):
+		args = dict(company=self.company, building="_WT New B", bays="_X,_Y", rows=2, tiers=3)
+		preview = setup_api.create_layout(floor="_WT New F1", preview=1, **args)
+		self.assertEqual((preview["slots"], preview["levels"], preview["new_building"]), (4, 12, True))
+		self.assertFalse(frappe.db.exists("Warehouse", {"warehouse_name": "_WT New B"}))
+
+		made = setup_api.create_layout(floor="_WT New F1", uom="Nos", capacity=10, **args)
+		slots = {s["label"]: s for s in api.get_slots(made["floor"])}
+		self.assertEqual([lv["label"] for lv in slots["_X-02"]["levels"]], ["_X102", "_X202", "_X302"])
+		self.assertEqual(slots["_Y-01"]["levels"][0]["uoms"][0]["cap"], 10)
+
+		# the same bays on a second floor would fall into the first one: refused, and nothing is left behind
+		self.assertIn("_X-01", setup_api.create_layout(floor="_WT New F2", preview=1, **args)["problem"])
+		self.assertRaises(frappe.ValidationError, setup_api.create_layout, floor="_WT New F2", **args)
+		self.assertFalse(frappe.db.exists("Warehouse", {"warehouse_name": "_WT New F2"}))
+		# other bays go into the building that is already there
+		second = setup_api.create_layout(floor="_WT New F2", **{**args, "bays": "_Z"})
+		self.assertEqual(second["building"], made["building"])
+		for bad in (
+			{"bays": "_Q,_Q"},
+			{"bays": ""},
+			{"rows": 0},
+			{"rows": 10**9},
+			{"building": "_WT New F1"},
+		):
+			problem = setup_api.create_layout(
+				preview=1, **{**args, "floor": "_WT New F3", "bays": "_Q", **bad}
+			)
+			self.assertTrue(problem.get("problem"), bad)
+
 	def _settings(self, name, **values):
 		if frappe.db.exists("WMS Settings", name):
 			return frappe.get_doc("WMS Settings", name).update(values).save()
@@ -191,6 +235,21 @@ class TestWarehouse3DSecurity(IntegrationTestCase):
 		(slot,) = [g for g in api.get_warehouse_manage_list() if g.name == d.name]
 		self.assertEqual(slot.ws, two.name)
 		self.assertRaises(frappe.ValidationError, two.delete)  # still used by C
+
+	def test_the_full_screen_page_is_not_kept_by_browsers(self):
+		# it holds the session's token: a kept copy fails every call after the next sign-in
+		from frappe.utils import set_request
+		from frappe.website.serve import get_response
+
+		self.addCleanup(frappe.set_user, "Administrator")
+		self.addCleanup(setattr, frappe.local, "request", getattr(frappe.local, "request", None))
+		for user, status in (("Administrator", 200), ("Guest", 301)):
+			frappe.set_user(user)
+			frappe.local.response_headers.clear()
+			set_request(method="GET", path="warehouse-3d")
+			with patch.dict(frappe.conf, developer_mode=0):
+				self.assertEqual(get_response().status_code, status)
+			self.assertNotIn("Cache-Control", frappe.local.response_headers)
 
 	def test_one_default(self):
 		"""Making a WMS Settings the default unsets the old one; the default cannot be deleted."""
