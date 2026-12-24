@@ -1,10 +1,10 @@
 /* Warehouse 3D — Frappe Page */
 // another page can open the map at a level: /app/warehouse-3d?floor=..&slot=..&level=..
 function open_asked_level() {
-	const { floor, slot, level } = frappe.route_options || {};
+	const { floor, slot, level, view } = frappe.route_options || {};
 	if (!floor || !slot || !level || !window.WarehouseTheatre3D) return;
 	frappe.route_options = null;
-	window.WarehouseTheatre3D.goTo({ floor, slot, warehouse: level });
+	window.WarehouseTheatre3D.goTo({ floor, slot, warehouse: level, view });
 }
 
 frappe.pages["warehouse-3d"].on_page_show = open_asked_level;

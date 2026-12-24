@@ -4,7 +4,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from warehouse_management.api import move
+from warehouse_management.api import counts, move, practice, problems
 from warehouse_management.api import warehouse_3d as api
 from warehouse_management.api import warehouse_3d_setup as setup_api
 from warehouse_management.api.warehouse_3d import role_labels
@@ -23,6 +23,11 @@ WRITE_ENDPOINTS = [
 	setup_api.apply_depth_mapping,
 	setup_api.create_layout,
 	move.move_item,
+	move.move_tote,
+	counts.start_count,
+	problems.report,
+	problems.mark_fixed,
+	practice.start_pick,
 ]
 
 

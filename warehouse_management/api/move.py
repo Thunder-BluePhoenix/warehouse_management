@@ -1,4 +1,5 @@
 """Move items on the map: drag an item from one storage level to another and it is posted as a Material Transfer.
+A tote is dragged whole: it is recorded as a Storage Bin Movement, as when it is scanned, and its stock stays in it.
 
 Off until Enable Moving Items on the Map is ticked in the WMS Settings both levels follow. Only stock that is free may
 go: what is promised to an order, an open Pick List or a Stock Hold stays where the picker was told to find it."""
@@ -7,6 +8,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
+from warehouse_management.api import scan
 from warehouse_management.api.insights import _where_enabled
 from warehouse_management.api.refill import _open_picks, _stock
 from warehouse_management.api.scan import post_transfer
@@ -135,3 +137,13 @@ def move_item(
 		"batch_no": batch_no,
 	}
 	return {"stock_entry": post_transfer(row.warehouse, [line], _("Moved on the warehouse map")), "qty": qty}
+
+
+@frappe.whitelist(methods=["POST"])
+def move_tote(tote: str, level: str, target: str):
+	"""Move the tote that stands on `level`, with everything in it, to the level `target`."""
+	_check(list({level, target}))
+	# read with a lock: somebody else may have moved it since the map was drawn
+	if frappe.db.get_value("Storage Bin", tote, "location", for_update=True) != level:
+		frappe.throw(_("Tote {0} is no longer on {1}. Refresh the map.").format(tote, level))
+	return scan.move_tote(tote, target)

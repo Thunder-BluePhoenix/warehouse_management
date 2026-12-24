@@ -673,6 +673,7 @@ def get_user_access():
 		"can_view": can_view(),
 		"can_edit": can_edit(),
 		"can_move": can_move(),
+		"can_report": bool(frappe.has_permission("Warehouse Problem", "create")),
 		# every WMS Settings by name; each group, slot and warehouse row says which one it follows ("ws")
 		"profiles": {
 			name: _profile(frappe.get_cached_doc("WMS Settings", name))
@@ -692,6 +693,9 @@ def _profile(settings):
 		"view_default": settings.get("color_by_default") or "Fill",
 		"health": cint(settings.get("enable_health_check")),
 		"moves": cint(settings.get("enable_map_moves")),
+		"problems": cint(settings.get("enable_problem_pins")),
+		"owners": cint(settings.get("enable_zone_owners")),
+		"wall": cint(settings.get("enable_wall_screen")),
 	}
 
 

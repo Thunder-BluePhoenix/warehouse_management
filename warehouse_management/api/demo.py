@@ -40,6 +40,12 @@ STOCK = [
 	("GEARBOX", "C104", 12, 150, None),
 	("GEARBOX", "C205", 6, 140, None),
 	("BELT", "C101", 90, 70, None),
+	("BELT", "Goods In", 60, 2, None),  # goods that just arrived, to practise putting away
+]
+# (level, problem, what is wrong)
+PROBLEMS = [
+	("B302", "Broken rack", "Beam on the left is bent"),
+	("A104", "Blocked aisle", "Pallet left in front of the rack"),
 ]
 # (item, tote number, qty, days ago) and where the totes stand
 TOTES = {1: "C103", 2: "C203"}
@@ -65,7 +71,7 @@ def _full_rights():
 	user = frappe.session.user
 	frappe.session.user = "Administrator"
 	try:
-		yield
+		yield user
 	finally:
 		frappe.session.user = user
 
@@ -79,7 +85,7 @@ def _guard():
 @frappe.whitelist(methods=["POST"])
 def create_demo():
 	"""Build the demo company, its rack hall, items and stock. Returns the building to open."""
-	with _full_rights():
+	with _full_rights() as user:
 		if frappe.db.exists("Company", COMPANY):
 			frappe.throw(_("The demo warehouse is already there. Remove it first to start again."))
 		frappe.flags.mute_messages = True  # the overfull and overloaded levels are meant to be so
@@ -87,6 +93,7 @@ def create_demo():
 			building = _layout(_company())
 			_stock()
 			_orders()
+			_problems(user)
 		finally:
 			frappe.flags.mute_messages = False
 	return {
@@ -135,6 +142,13 @@ def _layout(company):
 		enable_wave_picking=1,
 		enable_item_history=1,
 		enable_map_moves=1,
+		enable_count_view=1,
+		enable_count_suggestions=1,
+		enable_scan_to_see=1,
+		enable_problem_pins=1,
+		enable_damage_photos=1,
+		enable_zone_owners=1,
+		enable_wall_screen=1,
 	).insert()
 
 	def make(name, role, parent):
@@ -155,6 +169,9 @@ def _layout(company):
 	heavy = frappe.get_doc("Warehouse", _level("B101"))
 	heavy.update({"wt_max_weight_kg": 500, "wt_weight_limit_action": "Warn"})
 	heavy.save()
+	frappe.get_doc(
+		doctype="Warehouse", warehouse_name="Goods In", company=company, parent_warehouse=root
+	).insert()
 	for number, level in TOTES.items():
 		frappe.get_doc(
 			doctype="Storage Bin",
@@ -260,6 +277,15 @@ def _orders():
 		order.submit()
 
 
+def _problems(owner):
+	"""Two pins on the map, and somebody responsible for the hall."""
+	from warehouse_management.api.problems import report
+
+	frappe.db.set_value("Warehouse", _level("Rack Hall"), "wt_responsible", owner)
+	for level, problem, text in PROBLEMS:
+		report(problem, _level(level), text)
+
+
 def _entry(purpose, side, code, level, qty, ago, batch=None):
 	entry = frappe.new_doc("Stock Entry")
 	entry.update(
@@ -295,6 +321,8 @@ def remove_demo():
 			"Packing Slip Item", {"parent": ["in", slips or [""]]}
 		)  # these name no company either
 		frappe.db.delete("Packing Slip", {"name": ["in", slips or [""]]})
+		for problem in frappe.get_all("Warehouse Problem", {"company": COMPANY}, pluck="name"):
+			frappe.delete_doc("Warehouse Problem", problem)  # with its photos and assignments
 		create_transaction_deletion_record(COMPANY)
 		frappe.db.delete(
 			"Storage Bin Movement", {"storage_bin": ["in", totes or [""]]}

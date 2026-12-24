@@ -6,7 +6,7 @@ and each warehouse follows its own WMS Settings: one that has a feature off is l
 import erpnext
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, date_diff, flt, fmt_money, getdate, nowdate
+from frappe.utils import add_days, cint, date_diff, flt, fmt_money, getdate, now_datetime, nowdate
 
 from warehouse_management.api.warehouse_3d import (
 	_capacities,
@@ -33,6 +33,7 @@ VIEW_FLAGS = {
 	"Traffic": "enable_traffic_view",
 	"Idle Stock": "enable_idle_view",
 	"Expiry": "enable_expiry_view",
+	"Count Progress": "enable_count_view",
 }
 ROWS = 50  # worst cases listed per Health Check section; the count covers all of them
 
@@ -125,6 +126,71 @@ def expiring_batches(warehouses, until=None):
 				days=date_diff(batch.expiry_date, nowdate()),
 			)
 		)
+	return out
+
+
+def movements(level_of, days):
+	"""{level: stock movements in the last `days`}, those of the totes on it included; counts are not movements."""
+	out = {}
+	for wh, n in frappe.db.sql(
+		"""
+		SELECT warehouse, COUNT(*) FROM `tabStock Ledger Entry`
+		WHERE warehouse IN %(whs)s AND posting_date >= %(since)s AND is_cancelled = 0
+			AND voucher_type != 'Stock Reconciliation'
+		GROUP BY warehouse
+	""",
+		{"whs": tuple(level_of) or ("",), "since": add_days(nowdate(), -days)},
+	):
+		out[level_of[wh]] = out.get(level_of[wh], 0) + n
+	return out
+
+
+def last_counted(levels):
+	"""{level: when its last approved count was, or None}. A count of a floor, zone or slot covers every level in it."""
+	return dict(
+		frappe.db.sql(
+			"""
+		SELECT w.name, MAX(cc.counted_at)
+		FROM `tabWarehouse` w
+		LEFT JOIN (
+			SELECT loc.lft, loc.rgt, c.counted_at FROM `tabCycle Count` c
+			JOIN `tabWarehouse` loc ON loc.name = c.location WHERE c.docstatus = 1
+		) cc ON cc.lft <= w.lft AND cc.rgt >= w.rgt
+		WHERE w.name IN %(levels)s GROUP BY w.name
+	""",
+			{"levels": tuple(levels) or ("",)},
+		)
+	)
+
+
+def latest_counts(levels, since):
+	"""{level: the newest Cycle Count that covers it}: an open one, or one approved and counted since `since`."""
+	rows = frappe.db.sql(
+		"""
+		SELECT w.name AS level, c.name, c.status, c.docstatus, c.counted_at
+		FROM `tabCycle Count` c
+		JOIN `tabWarehouse` loc ON loc.name = c.location
+		JOIN `tabWarehouse` w ON w.lft >= loc.lft AND w.rgt <= loc.rgt
+		WHERE w.name IN %(levels)s AND (c.docstatus = 0 OR (c.docstatus = 1 AND c.counted_at >= %(since)s))
+		ORDER BY c.creation
+	""",
+		{"levels": tuple(levels) or ("",), "since": since},
+		as_dict=True,
+	)
+	return {r.level: r for r in rows}  # the last one stays
+
+
+def count_rows(counts, level_of):
+	"""{level: its rows} in the count that covers it; what was found in a tote counts where the tote stands."""
+	out = {}
+	for r in frappe.get_all(
+		"Cycle Count Item",
+		{"parent": ["in", list({c.name for c in counts.values()}) or [""]]},
+		["parent", "warehouse", "counted", "variance", "counted_serials", "expected_serials"],
+	):
+		lv = level_of.get(r.warehouse)
+		if lv in counts and counts[lv].name == r.parent:
+			out.setdefault(lv, []).append(r)
 	return out
 
 
@@ -231,17 +297,7 @@ def _safety(levels, level_of, settings):
 def _traffic(levels, level_of, settings):
 	days = cint(settings.traffic_days) or 30
 	# stock that nobody touches is part of the picture; an empty, unused level is not
-	moves = {level_of[w]: 0 for w in _stocked(level_of)}
-	for wh, n in frappe.db.sql(
-		"""
-		SELECT warehouse, COUNT(*) FROM `tabStock Ledger Entry`
-		WHERE warehouse IN %(whs)s AND posting_date >= %(since)s AND is_cancelled = 0
-			AND voucher_type != 'Stock Reconciliation'
-		GROUP BY warehouse
-	""",
-		{"whs": tuple(level_of) or ("",), "since": add_days(nowdate(), -days)},
-	):
-		moves[level_of[wh]] = moves.get(level_of[wh], 0) + n
+	moves = {level_of[w]: 0 for w in _stocked(level_of)} | movements(level_of, days)
 	top = max(moves.values(), default=0) or 1
 	names = (_("No movement in {0} days").format(days), _("Quiet"), _("Some"), _("Busy"), _("Busiest"))
 	legend = list(zip(HEAT, names, strict=True))
@@ -282,6 +338,40 @@ def _expiry(levels, level_of, settings):
 	return legend, {lv: [2 if d < 0 else 1 if d <= limit else 0, _expiry_text(d)] for lv, d in first.items()}
 
 
+def _count_progress(levels, level_of, settings):
+	"""How far the counting is. A difference shows only to those who may approve: a counter must not learn it."""
+	from warehouse_management.warehouse_management_system.doctype.cycle_count.cycle_count import differs
+
+	days = cint(settings.count_progress_days) or 7
+	approver = frappe.has_permission("Cycle Count", "submit")
+	counts = latest_counts([lv.name for lv in levels], add_days(now_datetime(), -days))
+	rows = count_rows(counts, level_of)
+	legend = [
+		(GREEN, _("Counted")),
+		(GREY, _("Not counted in the last {0} days").format(days)),
+		(AMBER, _("On a count, not finished")),
+	]
+	if approver:
+		legend.append((RED, _("Counted, with a difference")))
+	out = {}
+	for lv in {level_of[w] for w in _stocked(level_of)} | set(rows):
+		count, mine = counts.get(lv), rows.get(lv, [])
+		if not count:
+			out[lv] = [1, _("Not counted")]
+			continue
+		done = sum(cint(r.counted) for r in mine)
+		if count.status == "Counting" and (done < len(mine) or not mine):
+			out[lv] = [2, _("{0} of {1} counted").format(done, len(mine))]
+		elif approver and count.status != "Counting" and any(differs(r) for r in mine):
+			out[lv] = [
+				3,
+				_("Difference, corrected") if count.docstatus else _("Difference, waits for approval"),
+			]
+		else:
+			out[lv] = [0, _("Counted, approved") if count.docstatus else _("Counted")]
+	return legend, out
+
+
 def _expiry_text(days):
 	if days < 0:
 		return _("Expired {0} days ago").format(-days)
@@ -294,6 +384,7 @@ _VIEWS = {
 	"Traffic": _traffic,
 	"Idle Stock": _idle,
 	"Expiry": _expiry,
+	"Count Progress": _count_progress,
 }
 
 
@@ -433,19 +524,7 @@ def _check_overfull(levels, level_of, found):
 def _check_counts(levels, level_of, limit):
 	stocked = {level_of[w] for w in _stocked(level_of)} & set(levels)
 	rows = []
-	# an approved count of a floor, zone or slot counts for every level inside it
-	for wh, counted in frappe.db.sql(
-		"""
-		SELECT w.name, MAX(cc.counted_at)
-		FROM `tabWarehouse` w
-		LEFT JOIN (
-			SELECT loc.lft, loc.rgt, c.counted_at FROM `tabCycle Count` c
-			JOIN `tabWarehouse` loc ON loc.name = c.location WHERE c.docstatus = 1
-		) cc ON cc.lft <= w.lft AND cc.rgt >= w.rgt
-		WHERE w.name IN %(levels)s GROUP BY w.name
-	""",
-		{"levels": tuple(stocked) or ("",)},
-	):
+	for wh, counted in last_counted(stocked).items():
 		days = date_diff(nowdate(), counted) if counted else None
 		if days is None or days > limit:
 			rows.append(

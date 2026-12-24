@@ -1,6 +1,21 @@
 /* Warehouse 3D — Vue 3 (CDN) + Three.js. Ported from Warehouse Theatre 3D v2.0.0 (MIT, (c) 2026 Aravind G)
    Mirrors every feature from wt-app.js v1.0.0
-   Depends on: Vue 3 global build + THREE (loaded before this script) */
+   Depends on: Vue 3 global build + THREE (loaded before this script)
+
+   Warehouse Theatre 3D is used under the MIT License:
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+   documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+   rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+   persons to whom the Software is furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+   Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+   WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+   COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 (function () {
 'use strict';
 
@@ -55,7 +70,16 @@ function lvColInt(lv) {  // the same for 3D
   const p = lvPaint(lv);
   return !p.on ? (store.isDark ? 0x101827 : 0xe8edf5) : byFill() ? FC(lvFill(lv)) : hexInt(p.hex);
 }
+const toteIt = t => ({tote:t, c:'🧺 '+t, n:'Tote'});  // a whole tote, dragged as an item is
 function lvNote(lv) { const c = !byFill() && store.colors[lv.wh]; return c ? c[1] : ''; }  // e.g. its value
+// ── problem pins and zone owners (WMS Settings > Features; api/problems.py, api/owners.py) ──
+const PROBLEMS_API = 'warehouse_management.api.problems.', WALL_API = 'warehouse_management.api.wall.';
+const pinsAt = (...whs) => store.problems.filter(p=>whs.includes(p.location));
+function openId() { return store.mapMode ? store.mapRoot : store.curGrp && store.curGrp.id; }
+function ownerOf(lv) {  // the area this level belongs to, with its person
+  const o=store.owners, a=o && o.level_area[lv.wh];
+  return a ? o.areas.find(x=>x.warehouse===a) : null;
+}
 function curWs() {  // the WMS Settings of what is open
   if (!store.mapMode) return store.ws;
   const root = store.mapData && store.mapData.nodes.find(n=>n.id===store.mapData.root);
@@ -234,6 +258,39 @@ const CSS = `
 .wt-hit-qty{color:var(--wt-text3)}
 .wt-hit-where{font-size:10px;color:var(--wt-text2);margin-top:2px}
 .wt-hit-more{padding:6px 10px;font-size:10px;color:var(--wt-text3)}
+#wt-list{position:absolute;right:0;top:0;bottom:0;width:min(300px,100%);background:var(--wt-bg2);border-left:1px solid var(--wt-border);z-index:21;overflow-y:auto;padding:12px}
+.wt-list-hd{display:flex;justify-content:space-between;align-items:center;font-size:14px;margin-bottom:10px}
+.wt-list-hd button{width:28px;height:28px;border:none;border-radius:6px;background:var(--wt-card);color:var(--wt-text2);cursor:pointer}
+.wt-pb{font-size:11px;line-height:1.45;border:1px solid #f59e0b66;border-left:3px solid #f59e0b;border-radius:6px;padding:7px 9px;margin-bottom:8px;overflow-wrap:anywhere}
+.wt-pb.late{border-color:#ef444466;border-left-color:#ef4444}
+.wt-pb-open{float:right;text-decoration:none;color:inherit;padding:0 4px}
+.wt-pb-where{display:block;border:none;background:none;padding:0;color:var(--wt-accent2);font-weight:700;font-size:11px;cursor:pointer;text-align:left}
+.wt-pb-meta{opacity:.7;font-size:10px}
+.wt-pb-photos{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
+.wt-pb-photos img{width:52px;height:52px;object-fit:cover;border-radius:5px;display:block}
+.wt-pb-fix{margin-top:6px;height:26px;padding:0 10px;border-radius:5px;border:1px solid #16a34a;background:none;color:#16a34a;font-size:11px;font-weight:700;cursor:pointer}
+.wt-im-pb{margin-bottom:10px;color:#4a5568}
+.wt-own{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;font-size:12px;color:var(--wt-text);background:var(--wt-card);border:1px solid var(--wt-cb);border-radius:7px;padding:8px 10px;margin-bottom:7px;font-family:inherit}
+button.wt-own{cursor:pointer}button.wt-own:hover{border-color:var(--wt-accent)}
+.wt-own.none{border-style:dashed}
+.wt-own-bad i{font-style:normal;font-size:10px;font-weight:700;color:#fff;background:#b45309;border-radius:4px;padding:1px 6px;margin:2px 4px 0 0;display:inline-block}
+.wt-own-ok{font-size:10px;color:#22c55e;font-weight:700}
+#wt-app.wall{--wt-sbw:0px;cursor:default}
+#wt-app.wall #wt-sb,#wt-app.wall #wt-top,#wt-app.wall #wt-bot,#wt-app.wall #wt-dp,#wt-app.wall .wt-g-nav,#wt-app.wall #wt-tt{display:none}
+#wt-wall{position:absolute;inset:0;z-index:25;pointer-events:none;color:var(--wt-text);font-size:clamp(12px,1.05vw,24px)}
+.wt-wall-top{display:flex;align-items:center;gap:2em;padding:1em 1.5em;background:linear-gradient(to bottom,var(--wt-bg) 55%,transparent)}
+.wt-wall-top h1{font-size:2.4em;font-weight:800;margin:0;color:inherit}
+.wt-wall-n{font-size:.9em;color:var(--wt-text2)}.wt-wall-n b{display:block;font-size:1.8em;color:var(--wt-text);line-height:1.1}
+.wt-wall-clock{margin-left:auto;font-size:2.2em;font-weight:700;font-variant-numeric:tabular-nums}
+.wt-wall-top button,.wt-wall-top a{pointer-events:all;background:none;border:none;color:var(--wt-text2);font-size:1.4em;cursor:pointer;text-decoration:none}
+.wt-wall-side{position:absolute;right:1.5em;top:6.5em;width:22em;max-width:40vw}
+.wt-wall-side h2{font-size:.85em;letter-spacing:.08em;text-transform:uppercase;color:var(--wt-text2);margin:1em 0 .5em}
+.wt-wall-al{background:var(--wt-bg2);border-left:.3em solid #f59e0b;border-radius:.4em;padding:.5em .8em;margin-bottom:.4em}
+.wt-wall-al.problem,.wt-wall-al.overfull{border-color:#ef4444}.wt-wall-al.refill{border-color:#3b82f6}
+.wt-wall-al b,.wt-wall-al span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wt-wall-al span{color:var(--wt-text2);font-size:.9em}
+.wt-wall-mv{padding:.15em 0;color:var(--wt-text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wt-wall-mv b{color:var(--wt-text)}.wt-wall-mv i{font-style:normal;font-variant-numeric:tabular-nums}
+.wt-wall-dots{position:absolute;bottom:1.2em;left:50%;transform:translateX(-50%);display:flex;gap:.6em}
+.wt-wall-dots i{width:.7em;height:.7em;border-radius:50%;background:var(--wt-text3)}.wt-wall-dots i.on{background:#3b82f6}
 #wt-toast{position:absolute;bottom:56px;left:50%;transform:translateX(-50%);z-index:120;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:600;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.35)}
 #wt-switcher{display:flex;align-items:center;gap:6px;pointer-events:all;margin-left:8px}
 .wt-sw-group{display:flex;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:2px;gap:2px}
@@ -303,6 +360,7 @@ const CSS = `
 .wt-map-edit-btn{background:rgba(245,158,11,.16)!important;color:#fbbf24!important;border:1px solid rgba(245,158,11,.45)!important;border-radius:6px;height:26px;padding:0 10px}
 .wt-t-empty{padding:14px 10px;font-size:11px;color:var(--wt-text3)}  /* only the list scrolls; the buttons below stay put */
 .wt-sb-foot{margin-top:auto;flex-shrink:0;padding:8px 10px;border-top:1px solid rgba(255,255,255,.06);background:var(--wt-sb)}
+a.wt-sb-btn{text-decoration:none;box-sizing:border-box}.wt-sb-btn+.wt-sb-btn{margin-top:6px}
 .wt-sb-btn{width:100%;height:28px;border-radius:6px;border:1px solid rgba(59,130,246,.4);background:rgba(59,130,246,.1);color:#60a5fa;font-size:10px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px;line-height:1}
 .wt-sb-btn:hover{background:rgba(59,130,246,.2)}
 #wt-tt{position:absolute;background:var(--wt-bg2);border:1px solid var(--wt-border);border-radius:9px;padding:9px 11px;pointer-events:none;z-index:50;min-width:155px;box-shadow:0 4px 16px rgba(0,0,0,.18)}
@@ -342,6 +400,7 @@ const CSS = `
 .wt-dp-item.grab>div:first-child{flex:1;min-width:0}
 .wt-mv{height:24px;margin-left:7px;padding:0 8px;border-radius:5px;border:1px solid var(--wt-cb);background:var(--wt-accent,#3b82f6);color:#fff;font-size:10px;font-weight:700;cursor:grab;touch-action:none;user-select:none}
 #wt-im-tbl .wt-mv{display:block;margin:4px 0 0}
+#wt-im-totes{display:flex;flex-wrap:wrap;gap:8px 18px;margin-bottom:10px;font-size:12px;color:#4a5568}
 .wt-mv-chip{position:fixed;z-index:200;transform:translate(12px,12px);pointer-events:none;display:flex;flex-direction:column;padding:6px 10px;border-radius:7px;background:#f59e0b;color:#1a202c;font-size:11px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
 div.wt-drop{outline:2px solid #f59e0b}
 rect.wt-drop{stroke:#f59e0b!important;stroke-width:3px!important}
@@ -830,7 +889,12 @@ const store = reactive({
   canMove: false,    // may this user post stock transfers
   mvDrag: null,      // the item being dragged: {it, slot, lv, x, y, over: {slot, lv} | null}
   mv: null,          // the Move dialog: {it, slot, lv, target, qty, batch, serials, info, error, saving}
-  profiles: {},      // every WMS Settings by name: {labels, bay_fill, views, view_default, health}
+  canReport: false,  // may this user report a problem
+  problems: [],      // open problems of what is on screen (get_problems)
+  owners: null,      // {areas, level_area} of what is on screen (get_owners)
+  listOpen: null,    // the list over the map: 'problems' | 'owners'
+  wall: null,        // the live wall screen: {floors, at, title, moves, alerts, picks, moves_today, error}
+  profiles: {},      // every WMS Settings by name: {labels, bay_fill, views, view_default, health, moves, problems, …}
   colorBy: null, legend: [], colors: {},  // Colour by; null until the first floor picks its settings' default
   defaultWs: null,   // the default WMS Settings
   ws: null,          // the WMS Settings the selected floor follows
@@ -903,6 +967,7 @@ class ThreeEngine {
     this.hovKey=null;
     this._animRunning=false;
     this.aisleMode=false;
+    this.lit={};  // {mesh key: until when it glows} on the wall screen
   }
 
   init(canvas, cwEl) {
@@ -973,11 +1038,47 @@ class ThreeEngine {
       this.panX   +=(this.tPX-this.panX)  *.08;
       this.panZ   +=(this.tPZ-this.panZ)  *.08;
       this._updateCamera();
+      if (store.wall) { this.tT+=.0012; this._glow(); }
       this.ptL.position.x=Math.sin(t*.35)*7;
       this.ptL.position.z=Math.cos(t*.35)*7;
       this.renderer.render(this.scene,this.camera);
     };
     loop();
+  }
+
+  // the wall screen: goods moved here
+  light(levels, ms=9000) {
+    Object.entries(this.meshMap).forEach(([k,d])=>{ if (levels.includes(d.lv.wh)) this.lit[k]=performance.now()+ms; });
+  }
+  _glow() {
+    const now=performance.now();
+    Object.entries(this.lit).forEach(([k,until])=>{
+      const d=this.meshMap[k];
+      if (!d || now>until) { delete this.lit[k]; if (d) this.highlight(store.selKey); return; }
+      d.shellM.material.color.setHex(0xfde047);
+      d.shellM.material.opacity=.35+.45*Math.abs(Math.sin(now*.004));
+    });
+  }
+
+  // a pin over each level with an open problem; one on a whole slot stands on its top level
+  drawPins() {
+    if (!this.rootGrp) return;
+    (this.pins||[]).forEach(sp=>{ this.rootGrp.remove(sp); sp.material.map.dispose(); sp.material.dispose(); });
+    this.pins=[];
+    if (!store.problems.length) return;
+    this.rootGrp.updateWorldMatrix(true, true);
+    const all=Object.values(this.meshMap), done=new Set();
+    store.problems.forEach(p=>{
+      const d=all.find(x=>x.lv.wh===p.location) || all.filter(x=>x.slot.wh===p.location).pop();
+      if (!d || done.has(p.location)) return;
+      done.add(p.location);
+      const n=pinsAt(p.location).length;
+      const sp=this.label('⚠ '+(n>1?n+' problems':p.type), .024, p.overdue?'#fca5a5':'#fde68a');
+      sp.material.sizeAttenuation=false;  // the same size on screen however far away: .024 of the distance
+      this.rootGrp.worldToLocal(d.proxy.getWorldPosition(sp.position));
+      sp.position.y+=.6;
+      this.rootGrp.add(sp); this.pins.push(sp);
+    });
   }
 
   _visible() {
@@ -1056,6 +1157,7 @@ class ThreeEngine {
       const p=lay.places[sl.wh];
       this._slotMeshes(sl, p.x+p.w/2-lay.w/2, p.y+p.d/2-lay.d/2, parking);
     });
+    this.drawPins();
     this._startAnimate();
   }
 
@@ -1251,6 +1353,7 @@ class ThreeEngine {
     this.mapWorld=world;
     draw(root, world, 0);
     this._tgt=this.rootGrp;
+    this.drawPins();
     if (!keepCamera) {
       this.setExtent(Math.max(W, D));
       this.tT=0; this.tP=.5;  // from the front and high: the map reads like a plan, its top edge at the top
@@ -1753,6 +1856,7 @@ const actions = {
         store.canEdit = !!(access && access.can_edit);
         store.canView = !!(access && access.can_view);
         store.canMove = !!(access && access.can_move);
+        store.canReport = !!(access && access.can_report);
         store.profiles = (access && access.profiles) || {};
         store.defaultWs = access && access.default;
       } catch(e) {
@@ -1764,7 +1868,9 @@ const actions = {
       store.groups = groups||[];
       await actions.loadTree();
       const hit = store.pendingHit; store.pendingHit = null;
-      if (hit && hit.floor) await actions.goToHit(hit);
+      const wall = !window.frappe && new URLSearchParams(location.search).get('wall');
+      if (wall) await actions.startWall(wall);
+      else if (hit && hit.floor) await actions.goToHit(hit);
       else if (store.groups.length) await actions.selectGroup(store.groups[0]);
       store.ready = true;
     } catch(e){ console.error('WT: groups', e); }
@@ -1832,6 +1938,79 @@ const actions = {
       store.colorBy='Fill'; store.legend=[]; store.colors={};
     }
   },
+  // the pins and owners of what is open; the map is drawn already and gets them when they land
+  async loadExtras(warehouse, ws, keepOwners=false) {
+    const p=prof(ws), live=()=>openId()===warehouse;
+    if (!keepOwners) { store.problems=[]; store.owners=null; }
+    if (!p.problems && store.listOpen==='problems' || !p.owners && store.listOpen==='owners') store.listOpen=null;
+    const load=async (on, method, put)=>{
+      if (!on) return;
+      try { const d=await apiCall(method, {warehouse}); if (live()) put(d); }
+      catch(e) { console.error('WT: '+method, e); }
+    };
+    await Promise.all([
+      load(p.problems, PROBLEMS_API+'get_problems', d=>{ store.problems=d||[]; if (store.curView==='3d') engine.drawPins(); }),
+      load(p.owners && (!keepOwners || store.listOpen==='owners'), 'warehouse_management.api.owners.get_owners', d=>{ store.owners=d; }),
+    ]);
+  },
+  reloadExtras() { const id=openId(); return id && actions.loadExtras(id, curWs(), true); },
+
+  reportProblem(location) {
+    if (!window.frappe) { window.location.href='/app/wms-scan?task=problem&location='+encodeURIComponent(location); return; }
+    frappe.require('/assets/warehouse_management/js/wm_desk.js', ()=>window.wm.report_problem({location}, ()=>actions.reloadExtras()));
+  },
+  async fixProblem(p) {
+    if (!confirm(`${p.type} at ${p.label}: is it fixed?`)) return;
+    try { await apiCall(PROBLEMS_API+'mark_fixed', {name:p.name}); notify('Marked as fixed'); }
+    catch(e) { if (!window.frappe) notify(e.message||'Could not save', 'red'); }
+    actions.reloadExtras();
+  },
+  openList(which) { store.listOpen = store.listOpen===which ? null : which; store.sidebarOpen=false; if (store.listOpen) { actions.closeDP(); actions.reloadExtras(); } },
+  openArea(a) {
+    const floor=store.groups.find(g=>g.id===a.warehouse);
+    return floor ? actions.selectGroup(floor) : actions.openMap({id:a.warehouse});
+  },
+
+  // ── the live wall screen: /warehouse-3d?wall=<warehouse>, floor after floor ──
+  async startWall(warehouse) {
+    store.wall={floors:[], at:-1, title:'', moves:[], alerts:[], picks:null, moves_today:0, error:''};
+    try { store.wall.floors = await apiCall(WALL_API+'get_floors', {warehouse}); }
+    catch(e) { store.wall.error=e.message; return; }
+    if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(()=>0);  // keep the TV awake where the browser can
+    await actions.nextWallFloor();
+    setInterval(()=>actions.lookAtWall(), 10000);
+  },
+  async nextWallFloor() {
+    const w=store.wall;
+    clearTimeout(actions._wallT);
+    w.at=(w.at+1)%w.floors.length;
+    const f=w.floors[w.at];
+    if (w.floors.length>1) actions._wallT=setTimeout(()=>actions.nextWallFloor(), f.seconds*1000);
+    const g=store.groups.find(x=>x.id===f.id);
+    Object.assign(w, {title:g?g.name:'', since:null, looks:0, moves:[], alerts:[], picks:null, error:g?'':'This floor has no racks to show'});
+    if (!g) return;
+    if (store.curGrp?.id!==g.id) await actions.selectGroup(g);
+    await actions.lookAtWall();
+  },
+  async lookAtWall() {
+    const w=store.wall, f=w.floors[w.at];
+    if (!f || w.busy===f.id) return;
+    w.busy=f.id;
+    try {
+      const d=await apiCall(WALL_API+'get_wall', {floor:f.id, since:w.since, alerts:w.looks%6 ? 0 : 1});  // alerts change slowly
+      if (w.floors[w.at]!==f) return;
+      w.error='';
+      const first=!w.since;
+      Object.assign(w, {since:d.now, looks:w.looks+1, picks:d.picks, moves_today:d.moves_today, moves:[...d.moves, ...w.moves].slice(0, 8)});
+      if (d.alerts) w.alerts=d.alerts;
+      if (d.moves.length) {
+        if (!first) await actions.refreshCurrentFloor();
+        engine.light(d.moves.flatMap(m=>m.levels));
+      }
+    } catch(e) { if (w.floors[w.at]===f) w.error=e.message||'No connection'; }
+    finally { if (w.busy===f.id) w.busy=null; }
+  },
+
   async setColorBy(view) {
     const id = store.mapMode ? store.mapRoot : store.curGrp && store.curGrp.id;
     // the old colours do not fit the new view: Fill until it lands
@@ -1856,6 +2035,7 @@ const actions = {
       store.mapData=data;
       store.slots=Object.values(data.slots||{}).flat();  // the counts at the top cover the whole map
       if (store.curView==='3d') { redraw(); engine.springIn(); }  // 2D draws itself from mapData
+      actions.loadExtras(n.id, curWs());
       next=data.next;
     } catch(e){ console.error('WT: map', e); notify('Could not load the map: '+(e.message||e), 'red'); }
     finally { if (seq===mapSeq) store.loading=false; }
@@ -1965,6 +2145,7 @@ const actions = {
     try {
       const [slots] = await Promise.all([call('get_slots',{group_warehouse:g.id}), actions.loadColors(g.id, g.ws)]);
       store.slots=slots||[];
+      if (openId()===g.id) actions.loadExtras(g.id, g.ws);
       if (store.curView==='3d') {
         redraw();
         engine.springIn();
@@ -2343,6 +2524,7 @@ const actions = {
 
   async goToHit(h) {
     store.searchOpen=false;
+    if (h.view && h.view!==store.curView) actions.setView(h.view);
     if (!h.floor) { notify(`That location is not part of a 3D ${l('Floor')} layout`, 'orange'); return; }
     if (store.curGrp?.id !== h.floor) {
       const g = store.groups.find(x=>x.id===h.floor);
@@ -2388,6 +2570,7 @@ const actions = {
       const [slots] = await Promise.all([call('get_slots',{group_warehouse:g.id}), actions.loadColors(g.id, g.ws)]);
       store.slots = slots || [];
       store.imAllItems = {};
+      actions.loadExtras(g.id, g.ws, true);
       if (store.curView==='3d') {
         redraw();
         if (keep && engine.meshMap[keep]) {
@@ -2461,6 +2644,7 @@ const actions = {
 
   async openMove(it, slot, lv, target) {
     store.mv={it, slot, lv, target, qty:'', batch:'', serials:[], info:null, error:'', saving:false};
+    if (it.tote) return;  // it goes as it is: nothing to choose
     const mv=store.mv;  // what is written to it once the answer is in; it may be closed by then
     try {
       const info=await apiCall('warehouse_management.api.move.get_movable', {item_code:it.c, level:lv.wh, tote:it.t||null});
@@ -2469,17 +2653,24 @@ const actions = {
   },
 
   async doMove() {
-    const mv=store.mv, serial=mv.info.has_serial_no;
+    const mv=store.mv, serial=mv.info && mv.info.has_serial_no;
     mv.saving=true; mv.error='';
     const toast=store.toast;
     try {
-      const r=await apiCall('warehouse_management.api.move.move_item', {
-        item_code:mv.it.c, level:mv.lv.wh, tote:mv.it.t||null, target:mv.target, qty:serial ? mv.serials.length : mv.qty,
-        serial_no:serial ? mv.serials.join('\n') : null, batch_no:mv.batch||null,
-      });
+      let done;
+      if (mv.it.tote) {
+        await apiCall('warehouse_management.api.move.move_tote', {tote:mv.it.tote, level:mv.lv.wh, target:mv.target});
+        done=`Moved tote ${mv.it.tote} to ${shortWh(mv.target)}`;
+      } else {
+        const r=await apiCall('warehouse_management.api.move.move_item', {
+          item_code:mv.it.c, level:mv.lv.wh, tote:mv.it.t||null, target:mv.target, qty:serial ? mv.serials.length : mv.qty,
+          serial_no:serial ? mv.serials.join('\n') : null, batch_no:mv.batch||null,
+        });
+        done=`Moved ${fmt(r.qty)} ${mv.info.stock_uom} of ${mv.it.c} to ${shortWh(mv.target)} (${r.stock_entry})`;
+      }
       store.mv=null; store.ttVisible=false;
       // a warning from the server stays on screen
-      if (store.toast===toast) notify(`Moved ${fmt(r.qty)} ${mv.info.stock_uom} of ${mv.it.c} to ${shortWh(mv.target)} (${r.stock_entry})`);
+      if (store.toast===toast) notify(done);
       await actions.refreshLevels([mv.lv.wh, mv.target]);
     } catch(e) { mv.error=e.message||'The move was not posted'; }
     finally { mv.saving=false; }
@@ -2707,7 +2898,8 @@ const Sidebar = defineComponent({
       const id = store.mapMode ? store.mapRoot : store.curGrp && store.curGrp.id;
       return id && prof(curWs()).health ? '/app/wms-health?warehouse='+encodeURIComponent(id) : null;
     });
-    return { store, actions, grip, startResize, health };
+    const has = computed(()=>openId() ? prof(curWs()) : {});
+    return { store, actions, grip, startResize, health, has, openId };
   },
   template: `
     <div>
@@ -2720,14 +2912,17 @@ const Sidebar = defineComponent({
           <TreeNode v-for="r in store.treeRoots" :key="r.id" :node="r" :depth="0"/>
           <div v-if="!store.treeRoots.length" class="wt-t-empty">No warehouses to show</div>
         </div>
-        <div class="wt-sb-foot" v-if="health">
-          <a class="wt-sb-btn" style="text-decoration:none" :href="health">✚ Health Check</a>
+        <div class="wt-sb-foot" v-if="health || has.problems || has.owners || has.wall">
+          <a v-if="health" class="wt-sb-btn" :href="health">✚ Health Check</a>
+          <button v-if="has.problems" class="wt-sb-btn" @click="actions.openList('problems')">⚠ Open problems{{store.problems.length?' ('+store.problems.length+')':''}}</button>
+          <button v-if="has.owners" class="wt-sb-btn" @click="actions.openList('owners')">👤 Zone owners</button>
+          <a v-if="has.wall" class="wt-sb-btn" target="_blank" :href="'/warehouse-3d?wall='+encodeURIComponent(openId())">📺 Live wall screen</a>
         </div>
         <div class="wt-sb-foot" v-if="store.canEdit">
-          <button class="wt-sb-btn" style="margin-bottom:6px"
+          <button class="wt-sb-btn"
             @click="actions.fpOpen(store.curGrp, store.slots)">⋹ Edit {{l('Floor')}} plan</button>
-          <button class="wt-sb-btn" style="margin-bottom:6px" @click="actions.openCfg(null)">⚙ Configure {{l('Slot')}}</button>
-          <button class="wt-sb-btn" style="margin-bottom:6px" @click="actions.openNewLayout()">＋ New {{l('Floor')}} with racks</button>
+          <button class="wt-sb-btn" @click="actions.openCfg(null)">⚙ Configure {{l('Slot')}}</button>
+          <button class="wt-sb-btn" @click="actions.openNewLayout()">＋ New {{l('Floor')}} with racks</button>
           <button class="wt-sb-btn" @click="actions.openWhManage()">🏬 Manage warehouses</button>
         </div>
       </div>
@@ -2917,10 +3112,92 @@ const Tooltip = defineComponent({
 /* ─────────────────────────────────────────────────────────────
    COMPONENT: DetailPanel (right slide-in panel)
 ───────────────────────────────────────────────────────────── */
+// open problems, each with its photos and a Fixed button
+const Problems = defineComponent({
+  name: 'Problems',
+  props: ['rows', 'where'],  // where: name the place too (the list over the map)
+  setup(){ return {store, actions, day:(d)=>new Date(d+'T00:00').toLocaleDateString(undefined, {day:'numeric', month:'short'})}; },
+  template: `
+    <div v-for="p in rows" :key="p.name" :class="['wt-pb', p.overdue?'late':'']">
+      <div><b>⚠ {{p.type}}</b><a class="wt-pb-open" :href="'/app/warehouse-problem/'+encodeURIComponent(p.name)" target="_blank" :aria-label="'Open '+p.name">↗</a></div>
+      <button v-if="where" class="wt-pb-where" @click="actions.goToHit({floor:p.floor, slot:p.slot, warehouse:p.location})">{{p.label}}</button>
+      <div v-if="p.description">{{p.description}}</div>
+      <div class="wt-pb-meta">{{p.assigned_to || 'Nobody assigned'}}<span v-if="p.due"> · {{p.overdue?'overdue since':'by'}} {{day(p.due)}}</span></div>
+      <div v-if="p.photos.length" class="wt-pb-photos">
+        <a v-for="(u,i) in p.photos" :key="i" :href="u" target="_blank"><img :src="u" :alt="p.type+', photo '+(i+1)" loading="lazy"></a>
+      </div>
+      <button v-if="store.canReport" class="wt-pb-fix" @click="actions.fixProblem(p)">✓ Fixed</button>
+    </div>`,
+});
+
+// the list over the map: every open problem, or every area with its person
+const ListPanel = defineComponent({
+  name: 'ListPanel',
+  components: {Problems},
+  setup(){ return {store, actions}; },
+  template: `
+    <div v-if="store.listOpen" id="wt-list" role="dialog" :aria-label="store.listOpen==='problems'?'Open problems':'Zone owners'">
+      <div class="wt-list-hd"><b>{{store.listOpen==='problems' ? 'Open problems' : 'Zone owners'}}</b>
+        <button @click="store.listOpen=null" aria-label="Close">✕</button></div>
+      <template v-if="store.listOpen==='problems'">
+        <Problems :rows="store.problems" where="1"/>
+        <div v-if="!store.problems.length" class="wt-pb-meta">Nothing is reported here.</div>
+        <button v-if="store.canReport" class="wt-cfg-btn" @click="actions.reportProblem(store.mapMode?store.mapRoot:store.curGrp.id)">⚠ Report a problem</button>
+      </template>
+      <template v-else-if="store.owners">
+        <component :is="a.warehouse?'button':'div'" v-for="a in store.owners.areas" :key="a.warehouse||''" :class="['wt-own', a.warehouse?'':'none']" @click="a.warehouse && actions.openArea(a)">
+          <b>{{a.label || 'No one is responsible'}}</b><span v-if="a.person">👤 {{a.person}}</span>
+          <span class="wt-pb-meta">{{a.levels}} {{l('Level', a.levels!==1)}}<template v-if="a.used!=null"> · {{Math.round(a.used/a.levels*100)}}% in use</template></span>
+          <span v-if="a.uncounted || a.overfull || a.problems" class="wt-own-bad">
+            <i v-if="a.problems">⚠ {{a.problems}} open problem{{a.problems>1?'s':''}}</i>
+            <i v-if="a.overfull">{{a.overfull}} overfull</i>
+            <i v-if="a.uncounted">{{a.uncounted}} not counted in time</i></span>
+          <span v-else-if="a.warehouse && (a.uncounted!=null || a.overfull!=null || a.problems!=null)" class="wt-own-ok">✓ Nothing to do</span>
+        </component>
+      </template>
+      <div v-else class="wt-pb-meta">Loading…</div>
+    </div>`,
+});
+
+// the live wall screen's own bars; the map behind it is the ordinary 3D view
+const Wall = defineComponent({
+  name: 'Wall',
+  setup(){
+    const now=ref(new Date());
+    onMounted(()=>setInterval(()=>{ now.value=new Date(); }, 1000));
+    const ICON={problem:'⚠', overfull:'▲', expiry:'⏳', refill:'⇪'};
+    return {store, now, ICON, hud:computed(hudStats), time:(d)=>new Date(d).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}),
+      at:(s)=>s.slice(11, 16), full:()=>document.documentElement.requestFullscreen().catch(()=>0)};
+  },
+  template: `
+    <div id="wt-wall">
+      <div class="wt-wall-top">
+        <h1>{{store.wall.title}}</h1>
+        <div class="wt-wall-n"><b>{{hud.occ}}/{{hud.total}}</b>{{L('Level', 1)}} in use</div>
+        <div class="wt-wall-n"><b>{{store.wall.moves_today}}</b>Moves today</div>
+        <div v-if="store.wall.picks && store.wall.picks.lists" class="wt-wall-n"><b>{{store.wall.picks.done}}/{{store.wall.picks.lines}}</b>Lines picked · {{store.wall.picks.lists}} open pick{{store.wall.picks.lists>1?'s':''}}</div>
+        <div class="wt-wall-clock">{{time(now)}}</div>
+        <button @click="full()" title="Full screen" aria-label="Full screen">⛶</button>
+        <a href="/warehouse-3d" title="Close the wall screen" aria-label="Close the wall screen">✕</a>
+      </div>
+      <div class="wt-wall-side">
+        <div v-if="store.wall.error" class="wt-wall-al overfull">{{store.wall.error}}</div>
+        <template v-if="store.wall.alerts.length"><h2>Needs attention</h2>
+          <div v-for="(a,i) in store.wall.alerts.slice(0, 7)" :key="i" :class="['wt-wall-al', a.kind]">
+            <b>{{ICON[a.kind]}} {{a.title}}</b><span>{{a.label}}<template v-if="a.text"> · {{a.text}}</template></span></div>
+          <div v-if="store.wall.alerts.length>7" class="wt-wall-mv">and {{store.wall.alerts.length-7}} more</div></template>
+        <template v-if="store.wall.moves.length"><h2>Just moved</h2>
+          <div v-for="(m,i) in store.wall.moves" :key="m.at+i" class="wt-wall-mv"><i>{{at(m.at)}}</i> <b>{{m.label}}</b> {{m.text}}</div></template>
+      </div>
+      <div v-if="store.wall.floors.length>1" class="wt-wall-dots"><i v-for="(f,i) in store.wall.floors" :key="f.id" :class="i===store.wall.at?'on':''"></i></div>
+    </div>`,
+});
+
 const DetailPanel = defineComponent({
   name: 'DetailPanel',
+  components: {Problems},
   setup(){
-    return { store, UCH, fmt, FCH, fmtK, lvFill, lvKey, actions, lvNote, fillText, zoneLabel, lvHasStock, inDesk: !!window.frappe };
+    return { pinsAt, ownerOf, prof, store, UCH, fmt, FCH, fmtK, lvFill, lvKey, actions, lvNote, fillText, zoneLabel, lvHasStock, toteIt, inDesk: !!window.frappe };
   },
   computed:{
     d(){ return this.store.dpData; },
@@ -2935,7 +3212,15 @@ const DetailPanel = defineComponent({
         <div class="wt-dp-title">{{d.slot.label}} — {{d.lv.label}}</div>
         <div class="wt-dp-sub">{{zoneLabel(d.slot)}}{{d.lv.wh}} · {{fillText(d.lv)}}<span v-if="d.lv.bay_type"> · {{d.lv.bay_type}} bay</span><span v-if="d.lv.area"> · area {{fmt(d.lv.area)}}</span></div>
         <div v-if="lvNote(d.lv)" class="wt-dp-sub">{{store.colorBy}}: <b>{{lvNote(d.lv)}}</b></div>
-        <div v-if="d.lv.totes?.length" class="wt-dp-sub">🧺 {{d.lv.totes.length}} tote{{d.lv.totes.length>1?'s':''}}: {{d.lv.totes.join(', ')}}</div>
+        <div v-if="ownerOf(d.lv)" class="wt-dp-sub">👤 Responsible: <b>{{ownerOf(d.lv).person}}</b></div>
+        <Problems :rows="pinsAt(d.lv.wh, d.slot.wh)"/>
+        <template v-if="d.lv.totes?.length">
+          <div v-if="!moves" class="wt-dp-sub">🧺 {{d.lv.totes.length}} tote{{d.lv.totes.length>1?'s':''}}: {{d.lv.totes.join(', ')}}</div>
+          <div v-else v-for="t in d.lv.totes" :key="t" class="wt-dp-item grab" @pointerdown="actions.dragItem($event, toteIt(t), d.slot, d.lv)">
+            <div><div class="wt-dp-icode">🧺 {{t}}</div><div class="wt-dp-imeta">Tote, with everything in it</div></div>
+            <button class="wt-mv" :aria-label="'Move tote '+t" title="Drag onto another level, or click to choose one" @click="actions.clickMove(toteIt(t), d.slot, d.lv)">Move</button>
+          </div>
+        </template>
         <div v-if="d.lv.badges?.length" class="wt-dp-sub"><span v-for="b in d.lv.badges" :key="b.label" :class="['wt-badge', b.color]" style="margin:0 4px 0 0">{{b.label}}</span></div>
         <template v-if="(d.slot.details||[]).length || (d.lv.details||[]).length">
           <span class="wt-dp-sec">Details</span>
@@ -3004,6 +3289,7 @@ const DetailPanel = defineComponent({
           </div>
         </div>
 
+        <button v-if="store.canReport && prof(d.slot.ws).problems" class="wt-cfg-btn" style="background:#b45309" @click="actions.reportProblem(d.lv.wh)">⚠ Report a problem</button>
         <button v-if="store.canEdit" class="wt-cfg-btn" @click="actions.openCfg(d.slot.wh)">⚙ Configure stack {{l('Level', 1, d.slot.ws)}}</button>
         <button v-if="store.canEdit" class="wt-cfg-btn" style="background:#475569" @click="actions.syncPutaway(d.slot.wh)"
           :title="'Create or update ERPNext Putaway Rules from this ' + l('Slot', 0, d.slot.ws) + '\\'s capacities'">⇄ Sync putaway rules</button>
@@ -3019,8 +3305,9 @@ const DetailPanel = defineComponent({
 ───────────────────────────────────────────────────────────── */
 const ItemModal = defineComponent({
   name: 'ItemModal',
+  components: {Problems},
   setup(){
-    return { store, fmt, fmtK, actions, lvFill, fmtUoms, qtyByUom };
+    return { pinsAt, ownerOf, prof, store, fmt, fmtK, actions, lvFill, fmtUoms, qtyByUom, toteIt };
   },
   computed:{
     d(){ return this.store.imData; },
@@ -3072,6 +3359,15 @@ const ItemModal = defineComponent({
             <b>Serial Nos:</b>
             <span v-for="(x,xi) in lv.serials" :key="x.sn">{{xi?', ':' '}}<b>{{x.sn}}</b><span v-for="f in x.fields" :key="f.label"> ({{f.label}}: {{f.value}})</span></span>
             <span v-for="b in (lv.badges||[])" :key="b.label" :class="['wt-badge', b.color]">{{b.label}}</span>
+          </div>
+          <div v-if="lv && ownerOf(lv)" style="margin-bottom:10px;font-size:12px;color:#4a5568">👤 Responsible: <b>{{ownerOf(lv).person}}</b></div>
+          <div v-if="lv && prof(sl.ws).problems" class="wt-im-pb">
+            <Problems :rows="pinsAt(lv.wh, sl.wh)"/>
+            <button v-if="store.canReport" class="wt-im-lvtab" @click="actions.reportProblem(lv.wh)">⚠ Report a problem</button>
+          </div>
+          <div v-if="moves && lv && lv.totes && lv.totes.length" id="wt-im-totes">
+            <span v-for="t in lv.totes" :key="t">🧺 <b>{{t}}</b>
+              <button class="wt-mv" :aria-label="'Move tote '+t" title="Drag onto another level, or click to choose one" @pointerdown="actions.dragItem($event, toteIt(t), sl, lv)" @click="actions.clickMove(toteIt(t), sl, lv)">Move tote</button></span>
           </div>
           <div class="wt-im-tbl-wrap">
             <table id="wt-im-tbl">
@@ -3780,6 +4076,7 @@ const View2D = defineComponent({
     const slotByWh = computed(()=> lay.value ? Object.fromEntries(Object.values(lay.value.src.slots).flat().map(sl=>[sl.wh, sl])) : {});
     const planSvg = computed(()=>{
       if (!lay.value) return '';
+      const pinned=new Set(store.problems.map(p=>p.slot));
       const out=[], kids=lay.value.kids, R=lay.value.root, px=1/(ppm.value||10);  // px: one screen pixel in metres
       const g=gridStep.value, G=g*5, ext=Math.max(R._w, R._d);
       out.push(`<defs><pattern id="wt-pg" width="${g}" height="${g}" patternUnits="userSpaceOnUse"><path d="M${g} 0H0V${g}" fill="none" class="wt-p-grid" stroke-width="${px}"/></pattern>`
@@ -3828,6 +4125,7 @@ const View2D = defineComponent({
               });
             }
             if (bfs>.1 && readable(bfs*s, 8)) out.push(`<text class="wt-p-bayname" x="${p.x+p.w/2}" y="${showLv?p.y+p.d*.1+bfs*.35:p.y+p.d/2+bfs*.35}" font-size="${bfs}" text-anchor="middle">${escHtml(bn)}</text>`);
+            if (pinned.has(sl.wh)) { const c=Math.min(p.w, p.d)*.16; out.push(`<g pointer-events="none"><circle cx="${p.x+p.w-c}" cy="${p.y+c}" r="${c}" fill="#f59e0b"/><text x="${p.x+p.w-c}" y="${p.y+c*1.5}" font-size="${c*1.5}" font-weight="800" fill="#1c1917" text-anchor="middle">!</text></g>`); }
             out.push('</g>');
           });
           out.push('</g>');
@@ -3918,7 +4216,7 @@ const View2D = defineComponent({
       if (id && id!==lay.value.root.id && lay.value.nodes[id]) open(nodeItem(lay.value.nodes[id]));
     }
 
-    return { store, actions, view, flash, open, setMode, fillClr, lvColor, lvQty, lvTag, lvHasStock, typeClr, typeName, shortWh, fmtUoms, qtyByUom,
+    return { pinsAt, store, actions, view, flash, open, setMode, fillClr, lvColor, lvQty, lvTag, lvHasStock, typeClr, typeName, shortWh, fmtUoms, qtyByUom,
       TYPE_CLR, prof, legendItems, lvNote, toneBg, shown, more, TILES, svgEl, vb, planSvg, selItem, fit, onWheel, onDown, onMove, onUp, onLeave, onClick, onDbl, hover, zoomBy, scaleBar, sel };
   },
   template: `
@@ -3973,6 +4271,7 @@ const View2D = defineComponent({
                     {{lvHasStock(lv)?(lvTag(lv)||lvQty(lv)):'—'}}
                   </div>
                   <span v-for="b in (lv.badges||[])" :key="b.label" :class="['wt-badge', b.color]">{{b.label}}</span>
+                  <span v-if="pinsAt(lv.wh).length" class="wt-badge orange" :title="pinsAt(lv.wh).map(p=>p.type).join(', ')">⚠ {{pinsAt(lv.wh)[0].type}}</span>
                 </div>
               </div>
               <div v-else-if="c.kids.length" class="wt-g-tiles">
@@ -4136,9 +4435,12 @@ const MoveItem = defineComponent({
       return i.has_batch_no && !i.has_serial_no ? (i.batches.find(b=>b.name===mv.batch)||{free:0}).free : i.free;
     });
     const qty = computed(()=> store.mv && store.mv.info && store.mv.info.has_serial_no ? store.mv.serials.length : parseFloat(store.mv && store.mv.qty)||0);
-    const ready = computed(()=> !!(store.mv && store.mv.info && store.mv.target && qty.value>0 && qty.value<=max.value));
+    const ready = computed(()=> !!(store.mv && store.mv.target && (store.mv.it.tote || (store.mv.info && qty.value>0 && qty.value<=max.value))));
     const box = ref(null);
-    watch(()=>store.mv && store.mv.info, (i)=>{ if (i) nextTick(()=>{ const el=box.value && box.value.querySelectorAll('select,input')[store.mv && store.mv.target?1:0]; if (el) el.focus(); }); });
+    watch(()=>store.mv && (store.mv.info || store.mv.it.tote), (i)=>{ if (i) nextTick(()=>{
+      const el=box.value && (store.mv.it.tote && store.mv.target ? box.value.querySelector('.wt-setup-btn-primary') : box.value.querySelectorAll('select,input')[store.mv && store.mv.target?1:0]);
+      if (el) el.focus();
+    }); });
     return { store, actions, m, places, max, qty, ready, box, fmt, shortWh };
   },
   template: `
@@ -4146,13 +4448,13 @@ const MoveItem = defineComponent({
       <b>{{store.mvDrag.it.c}}</b><span>{{store.mvDrag.over ? '→ '+store.mvDrag.over.slot.label+' · '+store.mvDrag.over.lv.label : 'Drop it on a '+l('Level')}}</span>
     </div>
     <div v-if="m" id="wt-mv-ov" @click.self="store.mv=null">
-      <form id="wt-mv-box" ref="box" role="dialog" aria-modal="true" aria-label="Move item" @submit.prevent="ready && !m.saving && actions.doMove()">
+      <form id="wt-mv-box" ref="box" role="dialog" aria-modal="true" :aria-label="m.it.tote ? 'Move tote' : 'Move item'" @submit.prevent="ready && !m.saving && actions.doMove()">
         <div class="wt-mv-h">Move {{m.it.c}}</div>
         <div class="wt-mv-sub">{{m.it.n}} · from {{m.slot.label}} · {{m.lv.label}}<span v-if="m.it.t"> · tote {{m.it.t}}</span></div>
-        <div v-if="!m.info && !m.error" class="wt-mv-sub" role="status">Reading the stock…</div>
+        <div v-if="!m.info && !m.error && !m.it.tote" class="wt-mv-sub" role="status">Reading the stock…</div>
+        <label v-if="m.info || m.it.tote">To
+          <select v-model="m.target" required><option value="" disabled>Choose a {{l('Level')}}</option><option v-for="p in places" :key="p.wh" :value="p.wh">{{p.name}}</option></select></label>
         <template v-if="m.info">
-          <label>To
-            <select v-model="m.target" required><option value="" disabled>Choose a {{l('Level')}}</option><option v-for="p in places" :key="p.wh" :value="p.wh">{{p.name}}</option></select></label>
           <fieldset v-if="m.info.has_serial_no"><legend>Serial nos ({{m.serials.length}} chosen)</legend>
             <label v-for="s in m.info.serials" :key="s" class="chk"><input type="checkbox" :value="s" v-model="m.serials"> {{s}}</label></fieldset>
           <template v-else>
@@ -4165,7 +4467,7 @@ const MoveItem = defineComponent({
           <div v-if="qty>max && (m.batch || !m.info.has_batch_no || m.info.has_serial_no)" class="wt-mv-err" role="alert">Only {{fmt(max)}} can be moved.</div>
         </template>
         <div v-if="m.error" class="wt-mv-err" role="alert">{{m.error}}</div>
-        <div class="wt-mv-sub">This posts a stock transfer in ERPNext.</div>
+        <div class="wt-mv-sub">{{m.it.tote ? 'Everything in the tote goes with it. Its stock stays booked in the tote.' : 'This posts a stock transfer in ERPNext.'}}</div>
         <div class="wt-mv-ft">
           <button type="button" class="wt-setup-btn" @click="store.mv=null">Cancel</button>
           <button class="wt-setup-btn wt-setup-btn-primary" :disabled="!ready || m.saving">{{m.saving ? 'Moving…' : 'Move'}}</button>
@@ -4384,7 +4686,7 @@ const SetupWizard = defineComponent({
 ───────────────────────────────────────────────────────────── */
 const App = defineComponent({
   name: 'WarehouseTheatreVue',
-  components: { Sidebar, TopBar, BottomBar, Tooltip, MapPanel, DetailPanel, ItemModal, ConfigModal, FloorPlanModal, WarehouseManageModal, WarehouseFormModal, WarehouseDeleteConfirm, View3D, View2D, Loading, AislePicker, SetupWizard, MoveItem, Toast },
+  components: { Sidebar, TopBar, BottomBar, Tooltip, MapPanel, DetailPanel, ListPanel, Wall, ItemModal, ConfigModal, FloorPlanModal, WarehouseManageModal, WarehouseFormModal, WarehouseDeleteConfirm, View3D, View2D, Loading, AislePicker, SetupWizard, MoveItem, Toast },
   setup(){
     onMounted(async ()=>{
       // Keyboard shortcuts
@@ -4422,7 +4724,7 @@ const App = defineComponent({
     return { store };
   },
   template: `
-    <div id="wt-app" :class="[store.isDark?'dark':'light', store.mvDrag?'moving':'']">
+    <div id="wt-app" :class="[store.isDark?'dark':'light', store.mvDrag?'moving':'', store.wall?'wall':'']">
       <template v-if="store.setupChecking">
         <div class="wt-loading" style="position:relative;height:100%">
           <div class="wt-spinner"></div>
@@ -4442,6 +4744,8 @@ const App = defineComponent({
         <Tooltip/>
         <MapPanel/>
         <DetailPanel/>
+        <ListPanel/>
+        <Wall v-if="store.wall"/>
         <ItemModal/>
         <ConfigModal/>
         <FloorPlanModal/>
@@ -4463,7 +4767,7 @@ const App = defineComponent({
 ───────────────────────────────────────────────────────────── */
 window.WarehouseTheatre3D = {
   engine, store, actions,  // for the browser console and UI tests
-  goTo(hit) { if (store.ready) actions.goToHit(hit); else store.pendingHit = hit; },  // {floor, slot, warehouse}
+  goTo(hit) { if (store.ready) actions.goToHit(hit); else store.pendingHit = hit; },  // {floor, slot, warehouse, view}
   init(mountId) {
     // Inject CSS once
     if (!document.getElementById('wt-style')) {
