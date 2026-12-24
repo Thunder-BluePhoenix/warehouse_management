@@ -1,5 +1,7 @@
 """The owner's reports, the bank report and the second part of the Health Check. The demo warehouse is the fixture."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.utils import add_days, nowdate
 
@@ -90,9 +92,10 @@ class TestPlanning(test_insights.TestInsights):
 		self.assertIn("rows", self.check("far"))
 		self.settings.health_recipients = "boss@example.com"
 		self.settings.save()
-		frappe.db.delete("Email Queue")
-		insights.email_health()
-		self.assertEqual(frappe.db.count("Email Queue"), 1)
+		with patch("frappe.sendmail") as sendmail:  # a test site has no outgoing email account
+			insights.email_health()
+		sendmail.assert_called_once()
+		self.assertEqual(sendmail.call_args.kwargs["recipients"], ["boss@example.com"])
 
 	def test_off(self):
 		self.settings.update({"enable_forecast": 0, "enable_slotting": 0})
