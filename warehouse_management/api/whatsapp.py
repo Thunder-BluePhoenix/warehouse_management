@@ -27,6 +27,8 @@ def _digits(number):
 	return re.sub(r"\D", "", number or "")
 
 
+# Meta cannot sign in: a GET needs the verify token, a POST the signature, before anything is done.
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 def webhook():
 	settings = _settings()
@@ -51,7 +53,7 @@ def webhook():
 			frappe.cache.set_value(
 				seen, 1, expires_in_sec=86400
 			)  # Meta repeats what it thinks was not received
-			frappe.enqueue(reply, queue="short", sender=sender, text=text)
+			frappe.enqueue(reply, queue="short", enqueue_after_commit=True, sender=sender, text=text)
 	return Response(status=200)
 
 
@@ -109,7 +111,8 @@ def reply(sender, text):
 	user = settings and _user_of(settings, sender)
 	if not user:
 		return
-	frappe.set_user(user)
+	# a background job; the user is the one a System Manager put next to this number
+	frappe.set_user(user)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
 	try:
 		message = answer(text)
 	except frappe.PermissionError:

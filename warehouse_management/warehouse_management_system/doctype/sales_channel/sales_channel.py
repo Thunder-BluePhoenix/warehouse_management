@@ -10,6 +10,11 @@ class SalesChannel(Document):
 	def validate(self):
 		from warehouse_management.api.channels import SHOP
 
+		# its orders are made with the rights of that user
+		if self.order_user != frappe.session.user and "System Manager" not in frappe.get_roles():
+			frappe.throw(
+				_("Only a System Manager may let orders be made by somebody else."), frappe.PermissionError
+			)
 		if self.channel_type == "Shopify":
 			self.shop_domain = (self.shop_domain or "").strip().lower()
 			if not SHOP.fullmatch(self.shop_domain):

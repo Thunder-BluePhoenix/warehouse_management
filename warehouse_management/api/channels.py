@@ -30,6 +30,8 @@ def is_on(channel):
 # ── orders in ──────────────────────────────────────────────
 
 
+# A shop cannot sign in: the signature is checked before the order is read.
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def webhook():
 	"""orders/create and orders/cancelled. Shopify wants an answer within 5 seconds, so the order is only written down
@@ -99,7 +101,8 @@ def process(order_key):
 		return
 	frappe.db.savepoint("channel_order")
 	try:
-		frappe.set_user(channel.order_user)  # that user's permissions apply
+		# a background job; that user's permissions apply, and only they or a System Manager can choose them
+		frappe.set_user(channel.order_user)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
 		if doc.cancelled:
 			_cancel(doc)
 			status = "Cancelled"
@@ -112,7 +115,7 @@ def process(order_key):
 		frappe.clear_messages()
 		values = {"status": "Failed", "error": strip_html(str(e))[:1000] or type(e).__name__}
 	finally:
-		frappe.set_user(user)
+		frappe.set_user(user)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
 	frappe.db.set_value("Channel Order", order_key, values)
 
 

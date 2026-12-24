@@ -382,7 +382,9 @@ def get_bank_report(warehouse: str):
 	"""A dated PDF: what the system records as stock, by zone, with a floor map. Not a valuation certificate."""
 	from frappe.utils.pdf import get_pdf
 
-	html = frappe.render_template("warehouse_management/templates/bank_report.html", bank_report(warehouse))
+	html = frappe.get_template("warehouse_management/templates/bank_report.html").render(
+		bank_report(warehouse)
+	)
 	frappe.local.response.filename = f"stock-report-{nowdate()}.pdf"
 	frappe.local.response.filecontent = get_pdf(html)
 	frappe.local.response.type = "pdf"

@@ -179,6 +179,22 @@ class TestConnected(WMTestCase):
 			}
 		).insert()
 
+	def test_nobody_borrows_the_rights_of_another(self):
+		_floor, _slot, (a, _b) = self.floor_with_levels("_CO G")
+		settings = frappe.db.get_value("WMS Settings", {"is_default": 1})
+		boss = self.user("co-boss@example.com", "Stock Manager")
+		frappe.set_user(boss)
+		doc = frappe.get_doc("WMS Settings", settings)
+		doc.idle_days = 77
+		doc.save()  # the rest of the settings stays theirs to change
+		doc.append("whatsapp_people", {"phone": "+91 22222 22222", "user": "Administrator"})
+		self.assertRaises(frappe.PermissionError, doc.save)
+		doc = frappe.get_doc("WMS Settings", settings)
+		doc.whatsapp_token = "mine"
+		self.assertRaises(frappe.PermissionError, doc.save)
+		self.assertRaises(frappe.PermissionError, self.channel, a.name)  # as Administrator
+		self.channel(a.name, order_user=boss)
+
 	def order(self, number, sku, topic="orders/create", secret=b"s", qty=3):
 		body = json.dumps(
 			{
