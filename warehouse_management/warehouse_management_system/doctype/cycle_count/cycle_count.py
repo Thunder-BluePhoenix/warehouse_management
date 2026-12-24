@@ -171,7 +171,9 @@ class CycleCount(Document):
 			self.stock_reconciliation
 			and frappe.db.get_value("Stock Reconciliation", self.stock_reconciliation, "docstatus") == 1
 		):
-			frappe.get_doc("Stock Reconciliation", self.stock_reconciliation).cancel()
+			recon = frappe.get_doc("Stock Reconciliation", self.stock_reconciliation)
+			recon.flags.wms_signature = self.flags.wms_signature
+			recon.cancel()
 		self.db_set("status", "Cancelled")
 
 	def _post_reconciliation(self, rows):
@@ -213,5 +215,6 @@ class CycleCount(Document):
 			recon.append("items", line)
 		recon.remarks = _("Cycle Count {0}").format(self.name)
 		recon.insert()
+		recon.flags.wms_signature = self.flags.wms_signature
 		recon.submit()
 		return recon.name

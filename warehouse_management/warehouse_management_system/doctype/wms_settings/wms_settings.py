@@ -4,6 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import cint
 
 
 def fieldnames(text):
@@ -65,6 +66,7 @@ def ensure_default():
 class WMSSettings(Document):
 	def validate(self):
 		self._guard_whatsapp()
+		self._guard_audit()
 		for doctype, field in (("Warehouse", "warehouse_fields"), ("Serial No", "serial_no_fields")):
 			meta = frappe.get_meta(doctype)
 			unknown = [f for f in fieldnames(self.get(field)) if not meta.has_field(f)]
@@ -95,6 +97,23 @@ class WMSSettings(Document):
 				_("Only a System Manager may change who may ask on WhatsApp, and its keys."),
 				frappe.PermissionError,
 			)
+
+	def _guard_audit(self):
+		if "System Manager" in frappe.get_roles():
+			return
+		before = self.get_doc_before_save() or frappe.new_doc("WMS Settings")
+		for field in (
+			"enable_audit_trail",
+			"sign_cancel",
+			"sign_counts",
+			"sign_release",
+			"enable_validation",
+		):
+			if cint(self.get(field)) != cint(before.get(field)):
+				frappe.throw(
+					_("Only a System Manager may change the audit trail and its signatures."),
+					frappe.PermissionError,
+				)
 
 	def on_update(self):
 		if self.is_default:

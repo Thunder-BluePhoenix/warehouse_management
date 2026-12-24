@@ -63,6 +63,16 @@ def guard(doc, method=None):
 		may_release(level, r.item_code, r.get("batch_no"), scrap=doc.purpose == "Material Issue")
 
 
+def released_from(entry):
+	"""The inspection levels a Stock Entry takes goods out of."""
+	rows = [r for r in entry.get("items") or [] if r.get("s_warehouse")]
+	waiting = waiting_at({r.s_warehouse for r in rows})
+	still = waiting_at({r.t_warehouse for r in rows}) if waiting else {}
+	return list(
+		{waiting[r.s_warehouse] for r in rows if r.s_warehouse in waiting and r.t_warehouse not in still}
+	)
+
+
 def may_release(level, item_code, batch_no=None, scrap=False):
 	settings = settings_for(level)
 	if settings.quarantine_role and settings.quarantine_role not in frappe.get_roles():
@@ -94,9 +104,16 @@ def release_tote(tote_warehouse, target):
 	level = waiting_at({tote_warehouse}).get(tote_warehouse)
 	if not level or waiting_at({target}):
 		return
-	for item in frappe.get_all(
-		"Bin", {"warehouse": tote_warehouse, "actual_qty": [">", 0]}, pluck="item_code"
-	):
+	inside = frappe.get_all("Bin", {"warehouse": tote_warehouse, "actual_qty": [">", 0]}, pluck="item_code")
+	settings = settings_for(level)
+	if inside and cint(settings.get("enable_audit_trail")) and cint(settings.get("sign_release")):
+		frappe.throw(
+			_(
+				"Releasing goods from {0} needs a signature. Take them out of the tote with a Stock Entry."
+			).format(level),
+			title=_("Signature needed"),
+		)
+	for item in inside:
 		may_release(level, item)
 
 

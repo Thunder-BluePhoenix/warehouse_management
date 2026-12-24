@@ -715,6 +715,8 @@ def _profile(settings):
 		"problems": cint(settings.get("enable_problem_pins")),
 		"owners": cint(settings.get("enable_zone_owners")),
 		"wall": cint(settings.get("enable_wall_screen")),
+		"bins": cint(settings.get("enable_bin_view"))
+		and {"shows": settings.bin_view_shows or "Item Code", "first": cint(settings.bin_view_first)},
 		"spots": cint(settings.get("enable_best_spot")),
 		"bookings": cint(settings.get("enable_bookings")),
 		"tidy": cint(settings.get("enable_tidy_up")),
