@@ -18,6 +18,7 @@
   "column_break_2",
   "driver_name",
   "driver_phone",
+  "dock_appointment",
   "section_goods",
   "item_code",
   "item_name",
@@ -112,6 +113,12 @@
    "fieldtype": "Data",
    "label": "Driver Phone",
    "options": "Phone"
+  },
+  {
+   "fieldname": "dock_appointment",
+   "fieldtype": "Link",
+   "label": "Dock Appointment",
+   "options": "Dock Appointment"
   },
   {
    "fieldname": "section_goods",
@@ -219,7 +226,7 @@
  "index_web_pages_for_search": 0,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-25 12:30:00.000000",
+ "modified": "2026-12-25 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "Gate Entry",

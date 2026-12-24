@@ -1,0 +1,101 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-25 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "row_label",
+  "bays",
+  "tiers",
+  "bay_width",
+  "bay_depth",
+  "capacity",
+  "uom",
+  "max_kg"
+ ],
+ "fields": [
+  {
+   "fieldname": "row_label",
+   "fieldtype": "Data",
+   "label": "Row",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "bays",
+   "fieldtype": "Int",
+   "label": "Bays",
+   "default": "1",
+   "reqd": 1,
+   "non_negative": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "tiers",
+   "fieldtype": "Int",
+   "label": "Levels per Bay",
+   "default": "1",
+   "reqd": 1,
+   "non_negative": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "bay_width",
+   "fieldtype": "Float",
+   "label": "Bay Width (m)",
+   "default": "1.5",
+   "non_negative": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "bay_depth",
+   "fieldtype": "Float",
+   "label": "Bay Depth (m)",
+   "default": "1.2",
+   "non_negative": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "capacity",
+   "fieldtype": "Float",
+   "label": "Capacity per Level",
+   "non_negative": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "label": "UOM",
+   "options": "UOM",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "max_kg",
+   "fieldtype": "Float",
+   "label": "Limit per Level (kg)",
+   "non_negative": 1,
+   "in_list_view": 1,
+   "columns": 2
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-25 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Warehouse Management System",
+ "name": "Layout Trial Row",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "istable": 1
+}

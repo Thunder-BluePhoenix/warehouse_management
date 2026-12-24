@@ -68,6 +68,9 @@ const PANELS = {
   route:{label:'🚶 Walking route', api:'route.get_route'},
   quarantine:{label:'🔬 Waiting for inspection', api:'quarantine.get_waiting'},
   danger:{label:'🧯 Danger check', api:'danger.get_danger'},
+  replay:{label:'🕰 Warehouse replay', api:'replay.get_day', slide:'days_back'},
+  fit:{label:'📐 Will it fit?', api:'fit.get_fit', ask:[['purchase_order','Purchase Order',{}], ['item_code','or an item',{}], ['qty','Quantity',{type:'number', step:'any', min:0}]]},
+  docks:{label:'🚚 Dock appointments', api:'docks.get_appointments'},
 };
 const LISTS = {...Object.fromEntries(Object.entries(PANELS).map(([k,p])=>[k, p.label.slice(p.label.indexOf(' ')+1)])), problems:'Open problems', owners:'Zone owners', spots:'Find the best spot', bookings:'Booked levels', tidy:'Tidy-up plan'};
 function lvPaint(lv) {  // {on: coloured at all, hex}
@@ -906,6 +909,7 @@ const store = reactive({
   canReport: false,  // may this user report a problem
   canBook: false,    // may this user book a level
   spot: {item:'', qty:1, rows:null, busy:false},  // Find the best spot
+  plans: {},         // {floor: {url, width, x, y}}: its drawing, under the racks
   bookings: [], bookLv: null, bookFor: '', bookHours: '',  // booked levels, and the one about to be booked
   tidy: null,        // {moves, freed}
   glow: null,        // {name, at}: what is coloured by a list instead of a view
@@ -1366,6 +1370,12 @@ class ThreeEngine {
       if (n.type==='Floor') {
         const fl=new THREE.Group(); fl.scale.setScalar(n._scale||1); fl.position.set(.5*(n._scale||1), 0, .5*(n._scale||1));
         content.add(fl);
+        const pl=store.plans[n.id];
+        if (pl) new THREE.TextureLoader().load(pl.url, t=>{  // the drawing of the floor, under its racks
+          const w=pl.width, d=w*t.image.height/t.image.width;
+          const sheet=new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({map:t, transparent:true, opacity:.7}));
+          sheet.rotation.x=-Math.PI/2; sheet.position.set(pl.x+w/2, y+.03, pl.y+d/2); fl.add(sheet);
+        });
         const parking=n.render_mode==='Parking';
         this._mats=this._mats||{};
         this._mats.baseMat=new THREE.MeshStandardMaterial({color:store.isDark?0x1a2235:0xdde3ef,roughness:.8,metalness:.25});
@@ -1979,7 +1989,7 @@ const actions = {
   async loadExtras(warehouse, ws, keepOwners=false) {
     const p=prof(ws), live=()=>openId()===warehouse;
     if (!keepOwners) { store.problems=[]; store.owners=null; }
-    if (!keepOwners) { store.bookings=[]; store.tidy=null; store.bookLv=null; }
+    if (!keepOwners) { store.plans={}; store.bookings=[]; store.tidy=null; store.bookLv=null; }
     if (store.listOpen && !(PANELS[store.listOpen] ? (p.panels||[]).includes(store.listOpen) : p[store.listOpen])) store.listOpen=null;
     if (!keepOwners) store.panelArgs={};
     if (PANELS[store.listOpen]) actions.loadPanel(); else store.panel=null;
@@ -1991,6 +2001,7 @@ const actions = {
     await Promise.all([
       load(p.problems, PROBLEMS_API+'get_problems', d=>{ store.problems=d||[]; if (store.curView==='3d') engine.drawPins(); }),
       load(p.owners && (!keepOwners || store.listOpen==='owners'), 'warehouse_management.api.owners.get_owners', d=>{ store.owners=d; }),
+      load(p.plans && !keepOwners, 'warehouse_management.api.warehouse_3d.get_plans', d=>{ store.plans=d||{}; if (store.curView==='3d' && Object.keys(store.plans).length) redraw(true); }),
       load(p.bookings, SPACE_API+'get_bookings', d=>{ store.bookings=d||[]; }),
       load(p.tidy && store.listOpen==='tidy', SPACE_API+'get_tidy_plan', d=>{ store.tidy=d; }),
     ]);
@@ -3006,7 +3017,7 @@ const Sidebar = defineComponent({
           <TreeNode v-for="r in store.treeRoots" :key="r.id" :node="r" :depth="0"/>
           <div v-if="!store.treeRoots.length" class="wt-t-empty">No warehouses to show</div>
         </div>
-        <div class="wt-sb-foot" v-if="health || has.problems || has.owners || has.wall || has.spots || has.bookings || has.tidy || has.bank || (has.panels||[]).length || (has.reports||[]).length">
+        <div class="wt-sb-foot" v-if="health || has.problems || has.owners || has.wall || has.spots || has.bookings || has.tidy || has.bank || (has.panels||[]).length || has.trial || (has.reports||[]).length">
           <a v-if="health" class="wt-sb-btn" :href="health">✚ Health Check</a>
           <button v-if="has.problems" class="wt-sb-btn" @click="actions.openList('problems')">⚠ Open problems{{store.problems.length?' ('+store.problems.length+')':''}}</button>
           <button v-if="has.owners" class="wt-sb-btn" @click="actions.openList('owners')">👤 Zone owners</button>
@@ -3014,6 +3025,7 @@ const Sidebar = defineComponent({
           <button v-if="has.bookings" class="wt-sb-btn" @click="actions.openList('bookings')">🎟 Booked levels{{store.bookings.length?' ('+store.bookings.length+')':''}}</button>
           <button v-if="has.tidy" class="wt-sb-btn" @click="actions.openList('tidy')">🧹 Tidy-up plan</button>
           <button v-for="p in has.panels||[]" :key="p" class="wt-sb-btn" @click="actions.openList(p)">{{PANELS[p].label}}</button>
+          <a v-if="has.trial" class="wt-sb-btn" target="_blank" :href="'/app/layout-trial/new'+(store.curGrp && !store.mapMode ? '?floor='+encodeURIComponent(store.curGrp.id) : '')">🧪 Layout trial</a>
           <a v-for="r in has.reports||[]" :key="r" class="wt-sb-btn" :href="'/app/query-report/'+encodeURIComponent(r)+'?warehouse='+encodeURIComponent(openId())">📊 {{r}}</a>
           <a v-if="has.bank" class="wt-sb-btn" target="_blank" :href="'/api/method/warehouse_management.api.planning.get_bank_report?warehouse='+encodeURIComponent(openId())">🏦 Bank and insurance report</a>
           <a v-if="has.wall" class="wt-sb-btn" target="_blank" :href="'/warehouse-3d?wall='+encodeURIComponent(openId())">📺 Live wall screen</a>
@@ -3237,7 +3249,8 @@ const ListPanel = defineComponent({
   setup(){
     // the colours and the walk belong to their list: they go when it closes
     watch(()=>store.listOpen, (now, was)=>{ if (PANELS[was] && store.glow && store.glow.name===LISTS[was]) actions.setColorBy('Fill'); });
-    return {store, actions, LISTS, PANELS, ask: reactive({}), fmt, shortWh, prof, curWs, day:(d)=>new Date(d.replace(' ','T')).toLocaleString(undefined, {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'})};
+    const dayBack=n=>{ const d=new Date(); d.setDate(d.getDate()-n); return n ? d.toLocaleDateString(undefined, {weekday:'short', day:'numeric', month:'short', year:'numeric'}) : 'Today'; };
+    return {store, actions, LISTS, PANELS, ask: reactive({}), back: ref(0), dayBack, fmt, shortWh, prof, curWs, day:(d)=>new Date(d.replace(' ','T')).toLocaleString(undefined, {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'})};
   },
   template: `
     <div v-if="store.listOpen" id="wt-list" role="dialog" :aria-label="LISTS[store.listOpen]">
@@ -3277,8 +3290,10 @@ const ListPanel = defineComponent({
           <label v-for="[f, label, more] in PANELS[store.listOpen].ask" :key="f">{{label}}<input v-model="ask[f]" v-bind="more" autocomplete="off"></label>
           <button class="wt-cfg-btn" :disabled="store.panelBusy">{{store.panelBusy?'Looking…':'Show'}}</button>
         </form>
+        <label v-if="PANELS[store.listOpen].slide" class="wt-list-f">{{dayBack(back)}}
+          <input type="range" dir="rtl" min="0" :max="prof(curWs()).replay_days" v-model.number="back" :aria-label="'Days back'" @change="actions.loadPanel({[PANELS[store.listOpen].slide]:back})"></label>
         <template v-if="store.panel && store.panel.key===store.listOpen">
-          <button v-if="Object.keys(store.panelArgs).length && !PANELS[store.listOpen].ask" class="wt-pb-fix" @click="actions.loadPanel({})">‹ Back</button>
+          <button v-if="Object.keys(store.panelArgs).length && !PANELS[store.listOpen].ask && !PANELS[store.listOpen].slide" class="wt-pb-fix" @click="actions.loadPanel({})">‹ Back</button>
           <p v-if="store.panel.note" class="wt-pb-meta">{{store.panel.note}}</p>
           <div v-for="(r,i) in store.panel.rows" :key="i" class="wt-own">
             <b>{{r.title}}</b><span v-if="r.text" class="wt-pb-meta">{{r.text}}</span>
@@ -4265,6 +4280,7 @@ const View2D = defineComponent({
         if (n.type==='Floor') {
           const s=n._scale||1;
           out.push(`<g transform="translate(${.5*s},${.5*s}) scale(${s})">`);
+          const pl=store.plans[n.id]; if (pl) out.push(`<image href="${escHtml(pl.url)}" x="${pl.x}" y="${pl.y}" width="${pl.width}" opacity=".6" pointer-events="none"/>`);
           (n._slots||[]).forEach(sl=>{
             const p=n._layout.places[sl.wh], clr=toneClr(toneOf(stats([sl]))), dim=hits.value && !hits.value.has(sl.wh);
             const lvs=sl.levels||[], showLv=lvs.length>0;  // every bay shows its levels; their names wait until readable

@@ -689,6 +689,9 @@ PANELS = {
 	"route": "enable_walking_route",
 	"quarantine": "enable_quarantine",
 	"danger": "enable_danger_check",
+	"replay": "enable_replay",
+	"fit": "enable_fit_check",
+	"docks": "enable_dock_appointments",
 }
 # the reports the map links to: {name: its checkbox in WMS Settings}
 REPORTS = {
@@ -716,6 +719,10 @@ def _profile(settings):
 		"bookings": cint(settings.get("enable_bookings")),
 		"tidy": cint(settings.get("enable_tidy_up")),
 		"panels": [panel for panel, flag in PANELS.items() if cint(settings.get(flag))],
+		"replay_days": cint(settings.get("replay_days")) or 90,
+		"plans": cint(settings.get("enable_floor_plan")),
+		"trial": cint(settings.get("enable_layout_trial"))
+		and bool(frappe.has_permission("Layout Trial", "create")),
 		"bank": cint(settings.get("enable_bank_report")) and can_see_value(settings),
 		"reports": [name for name, flag in REPORTS.items() if cint(settings.get(flag))],
 	}
@@ -1357,8 +1364,8 @@ def _levels_under(warehouse):
 	bounds = _floor_bounds(warehouse)
 	return frappe.db.sql(
 		"""
-		SELECT lv.name, lv.warehouse_name AS label, lv.company, lv.wt_bay_type AS bay_type,
-		       lv.wt_max_weight_kg AS max_kg
+		SELECT lv.name, lv.warehouse_name AS label, lv.company, lv.parent_warehouse AS slot,
+		       lv.wt_bay_type AS bay_type, lv.wt_max_weight_kg AS max_kg
 		FROM `tabWarehouse` lv
 		LEFT JOIN `tabWarehouse` sl ON sl.name = lv.parent_warehouse
 		WHERE lv.lft >= %(lft)s AND lv.rgt <= %(rgt)s
@@ -1514,3 +1521,27 @@ def suggest_free_bay(floor: str, item_code: str | None = None, qty: float = 1):
 			continue
 		return {"warehouse": lv.name, "label": lv.label}
 	return None
+
+
+@frappe.whitelist()
+def get_plans(warehouse: str):
+	"""{floor: its drawing and the scale} for the floors at or under `warehouse` where drawings are enabled."""
+	from warehouse_management.api.insights import _where_enabled
+
+	_require_view_permission()
+	frappe.has_permission("Warehouse", "read", warehouse, throw=True)
+	b = _floor_bounds(warehouse)
+	floors = frappe.get_list(
+		"Warehouse",
+		filters={
+			"lft": [">=", b.lft],
+			"rgt": ["<=", b.rgt],
+			"wt_warehouse_type": "Floor",
+			"wt_plan": ["is", "set"],
+			"wt_plan_width": [">", 0],
+		},
+		fields=["name", "wt_plan as url", "wt_plan_width as width", "wt_plan_x as x", "wt_plan_y as y"],
+		limit_page_length=0,
+	)
+	on = _where_enabled([f.name for f in floors], lambda s: cint(s.get("enable_floor_plan")))
+	return {f.pop("name"): f for f in floors if f.name in on}

@@ -8,6 +8,7 @@ from frappe import _
 from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, nowdate
 
 from warehouse_management.api.insights import can_see_value
+from warehouse_management.api.replay import stock_on
 from warehouse_management.api.route import distance, places
 from warehouse_management.api.space import Shelves, _item, _levels, booked
 from warehouse_management.api.warehouse_3d import _floor_bounds, _permitted_warehouses
@@ -175,18 +176,12 @@ def forecast(filters):
 		)
 		row.capacity += cap
 		row.qty += shelves.qty.get(lv, {}).get(uom, 0)
-	for wh, uom, change in frappe.db.sql(
-		"""
-		SELECT s.warehouse, i.stock_uom, SUM(s.actual_qty) FROM `tabStock Ledger Entry` s
-		JOIN `tabItem` i ON i.name = s.item_code
-		WHERE s.warehouse IN %(whs)s AND s.posting_date > %(since)s AND s.is_cancelled = 0
-		GROUP BY s.warehouse, i.stock_uom
-	""",
-		{"whs": tuple(shelves.level_of) or ("",), "since": add_days(nowdate(), -days)},
-	):
+	for r in rows.values():
+		r.change = r.qty
+	for wh, _item_code, uom, qty in stock_on(shelves.level_of, add_days(nowdate(), -days)):
 		lv = shelves.level_of[wh]
 		if (lv, uom) in measured:
-			rows[at[lv][0], uom].change += flt(change)
+			rows[at[lv][0], uom].change -= flt(qty)
 	for r in rows.values():
 		r.used = r.qty / r.capacity * 100
 		r.per_week = r.change / days * 7

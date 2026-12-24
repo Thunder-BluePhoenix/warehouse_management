@@ -89,6 +89,23 @@
   "task_order",
   "task_hours",
   "enable_production_issue",
+  "layout_section",
+  "enable_replay",
+  "replay_days",
+  "column_break_layout",
+  "enable_layout_trial",
+  "trial_role",
+  "enable_floor_plan",
+  "docks_section",
+  "enable_dock_appointments",
+  "docks",
+  "dock_minutes",
+  "enable_fit_check",
+  "fit_spare_percent",
+  "column_break_docks",
+  "enable_loading_plan",
+  "vehicle_sizes",
+  "load_fill_percent",
   "reports_section",
   "enable_space_cost",
   "rent_per_area",
@@ -710,6 +727,119 @@
    "description": "WMS Scan can issue the material of a Work Order from the levels it is scanned on."
   },
   {
+   "fieldname": "layout_section",
+   "fieldtype": "Section Break",
+   "label": "Layout and Time"
+  },
+  {
+   "fieldname": "enable_replay",
+   "fieldtype": "Check",
+   "label": "Enable Warehouse Replay",
+   "default": "0",
+   "description": "The map shows how the warehouse looked on a past day."
+  },
+  {
+   "fieldname": "replay_days",
+   "fieldtype": "Int",
+   "label": "Go Back at Most (Days)",
+   "default": "90",
+   "non_negative": 1,
+   "depends_on": "enable_replay"
+  },
+  {
+   "fieldname": "column_break_layout",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_layout_trial",
+   "fieldtype": "Check",
+   "label": "Enable Layout Trial",
+   "default": "0",
+   "description": "Copy a floor, change its racks and compare the capacity before buying them."
+  },
+  {
+   "fieldname": "trial_role",
+   "fieldtype": "Link",
+   "label": "Who May Create a Trial",
+   "options": "Role",
+   "depends_on": "enable_layout_trial",
+   "description": "Left empty: everybody who may create a Layout Trial."
+  },
+  {
+   "fieldname": "enable_floor_plan",
+   "fieldtype": "Check",
+   "label": "Enable Floor Drawings",
+   "default": "0",
+   "description": "Shows the drawing of a floor under its racks. Upload it on the Warehouse of the floor."
+  },
+  {
+   "fieldname": "docks_section",
+   "fieldtype": "Section Break",
+   "label": "Trucks and Docks"
+  },
+  {
+   "fieldname": "enable_dock_appointments",
+   "fieldtype": "Check",
+   "label": "Enable Dock Appointments",
+   "default": "0"
+  },
+  {
+   "fieldname": "docks",
+   "fieldtype": "Small Text",
+   "label": "Docks",
+   "default": "Dock 1\nDock 2",
+   "depends_on": "enable_dock_appointments",
+   "description": "One per line."
+  },
+  {
+   "fieldname": "dock_minutes",
+   "fieldtype": "Int",
+   "label": "Minutes per Appointment",
+   "default": "60",
+   "non_negative": 1,
+   "depends_on": "enable_dock_appointments"
+  },
+  {
+   "fieldname": "enable_fit_check",
+   "fieldtype": "Check",
+   "label": "Enable Will It Fit",
+   "default": "0",
+   "description": "Compares box sizes (on the Item) with shelf sizes (on the level) for a Purchase Order or an item."
+  },
+  {
+   "fieldname": "fit_spare_percent",
+   "fieldtype": "Percent",
+   "label": "Space to Leave Free (%)",
+   "default": "10",
+   "depends_on": "enable_fit_check"
+  },
+  {
+   "fieldname": "column_break_docks",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_loading_plan",
+   "fieldtype": "Check",
+   "label": "Enable Loading Plan",
+   "default": "0",
+   "description": "A top view of the truck on the Delivery Trip, loaded in reverse delivery order."
+  },
+  {
+   "fieldname": "vehicle_sizes",
+   "fieldtype": "Table",
+   "label": "Vehicle Sizes",
+   "options": "WMS Vehicle Size",
+   "depends_on": "enable_loading_plan"
+  },
+  {
+   "fieldname": "load_fill_percent",
+   "fieldtype": "Percent",
+   "label": "How Well Boxes Fill the Space (%)",
+   "default": "80",
+   "depends_on": "enable_loading_plan",
+   "description": "Boxes never fill a truck completely."
+  },
+  {
    "fieldname": "reports_section",
    "fieldtype": "Section Break",
    "label": "Reports for the Owner"
@@ -1085,7 +1215,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-25 11:00:00.000000",
+ "modified": "2026-12-25 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",
