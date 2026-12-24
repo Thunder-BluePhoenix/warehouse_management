@@ -674,6 +674,7 @@ def get_user_access():
 		"can_edit": can_edit(),
 		"can_move": can_move(),
 		"can_report": bool(frappe.has_permission("Warehouse Problem", "create")),
+		"can_book": bool(frappe.has_permission("Level Booking", "create")),
 		# every WMS Settings by name; each group, slot and warehouse row says which one it follows ("ws")
 		"profiles": {
 			name: _profile(frappe.get_cached_doc("WMS Settings", name))
@@ -696,6 +697,9 @@ def _profile(settings):
 		"problems": cint(settings.get("enable_problem_pins")),
 		"owners": cint(settings.get("enable_zone_owners")),
 		"wall": cint(settings.get("enable_wall_screen")),
+		"spots": cint(settings.get("enable_best_spot")),
+		"bookings": cint(settings.get("enable_bookings")),
+		"tidy": cint(settings.get("enable_tidy_up")),
 	}
 
 
@@ -1453,7 +1457,10 @@ def suggest_free_bay(floor: str, item_code: str | None = None, qty: float = 1):
 	levels = [lv for lv in _levels_under(floor) if lv.name in allowed]
 	if not levels:
 		return None
+	from warehouse_management.api.space import booked
+
 	names = [lv.name for lv in levels]
+	taken = booked(names)
 	caps = _capacities(names)
 	level_of = {n: n for n in names} | {t: loc for t, (loc, _id) in totes_at(names).items()}
 	stock = {}
@@ -1474,6 +1481,8 @@ def suggest_free_bay(floor: str, item_code: str | None = None, qty: float = 1):
 
 	item_kg = qty * (kg_per_unit(item.stock_uom, item.weight_per_unit, item.weight_uom) or 0) if item else 0
 	for lv in levels:
+		if lv.name in taken and taken[lv.name].item_code != item_code:
+			continue
 		held = stock.get(lv.name, {"by_uom": {}, "kg": 0.0, "any": False})
 		if item and item.wt_bay_type and lv.bay_type and item.wt_bay_type != lv.bay_type:
 			continue

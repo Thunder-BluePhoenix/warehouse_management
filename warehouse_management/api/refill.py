@@ -82,7 +82,8 @@ def _stock(items):
 		key = (b.item_code, b.warehouse)
 		b.have = flt(b.actual_qty) - taken.get(key, 0)
 		# a pick for an order usually shows in both, so the larger one counts, not their sum
-		b.free = flt(b.actual_qty) - max(flt(b.reserved), planned.get(key, 0)) - held.get(key, 0)
+		b.held = held.get(key, 0)
+		b.free = flt(b.actual_qty) - max(flt(b.reserved), planned.get(key, 0)) - b.held
 	return bins
 
 

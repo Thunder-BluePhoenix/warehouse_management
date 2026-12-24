@@ -35,6 +35,9 @@ def validate_storage_rules(doc, method=None):
 	if not rows:
 		return
 	level_of = {wh: location_of(wh) for wh in {r.get(wh_field) for r in rows}}
+	from warehouse_management.api.space import warn_booked
+
+	warn_booked(doc, {(level_of[r.get(wh_field)], r.item_code) for r in rows if level_of[r.get(wh_field)]})
 	rules = _level_rules(set(level_of.values()) - {None})
 	if not rules:
 		return

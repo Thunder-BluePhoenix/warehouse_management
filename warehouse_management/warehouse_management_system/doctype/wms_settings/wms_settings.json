@@ -45,6 +45,8 @@
   "enable_idle_view",
   "enable_expiry_view",
   "enable_count_view",
+  "enable_sellable_view",
+  "sellable_counts_holds",
   "health_section",
   "enable_health_check",
   "column_break_health",
@@ -59,6 +61,17 @@
   "safety_high_level",
   "value_high",
   "value_roles",
+  "space_section",
+  "enable_best_spot",
+  "best_spot_count",
+  "best_spot_prefer",
+  "enable_bookings",
+  "booking_hours",
+  "column_break_space",
+  "enable_tidy_up",
+  "tidy_half_full",
+  "tidy_max_moves",
+  "route_start",
   "replenishment_section",
   "enable_replenishment",
   "wave_section",
@@ -294,7 +307,7 @@
    "fieldname": "color_by_default",
    "fieldtype": "Select",
    "label": "Colour the Map By",
-   "options": "Fill\nStock Value\nSafety\nTraffic\nIdle Stock\nExpiry\nCount Progress",
+   "options": "Fill\nStock Value\nSafety\nTraffic\nIdle Stock\nExpiry\nCount Progress\nFree to Sell",
    "default": "Fill",
    "depends_on": "eval:doc.enable_color_by",
    "description": "What the map opens with. Used only if that view is enabled."
@@ -348,6 +361,21 @@
    "fieldname": "enable_count_view",
    "fieldtype": "Check",
    "label": "Enable Count Progress"
+  },
+  {
+   "fieldname": "enable_sellable_view",
+   "fieldtype": "Check",
+   "label": "Enable Free to Sell",
+   "default": "0",
+   "depends_on": "eval:doc.enable_color_by",
+   "description": "Separates free stock from stock promised to orders and picks."
+  },
+  {
+   "fieldname": "sellable_counts_holds",
+   "fieldtype": "Check",
+   "label": "Count Short Holds as Promised",
+   "default": "1",
+   "depends_on": "eval:doc.enable_color_by && doc.enable_sellable_view"
   },
   {
    "fieldname": "health_section",
@@ -450,6 +478,84 @@
    "options": "Has Role",
    "depends_on": "eval:doc.enable_money_view || doc.enable_health_check",
    "description": "For Money View and the Health Check. Empty means Stock Manager and System Manager. ERPNext's own reports and the level's stock list keep their own permissions."
+  },
+  {
+   "fieldname": "space_section",
+   "fieldtype": "Section Break",
+   "label": "Space"
+  },
+  {
+   "fieldname": "enable_best_spot",
+   "fieldtype": "Check",
+   "label": "Enable Best Spot",
+   "default": "0",
+   "description": "Name an item and a quantity on the map, and the best free levels light up."
+  },
+  {
+   "fieldname": "best_spot_count",
+   "fieldtype": "Int",
+   "label": "Spots to Show",
+   "default": "5",
+   "non_negative": 1,
+   "depends_on": "enable_best_spot"
+  },
+  {
+   "fieldname": "best_spot_prefer",
+   "fieldtype": "Select",
+   "label": "Prefer",
+   "options": "Nearest\nEmptiest\nSame Item",
+   "default": "Nearest",
+   "depends_on": "enable_best_spot",
+   "description": "Nearest is measured from the start of the walk, or in floor order when none is set."
+  },
+  {
+   "fieldname": "enable_bookings",
+   "fieldtype": "Check",
+   "label": "Enable Booking Levels",
+   "default": "0",
+   "description": "Keep levels free for goods that are on their way. Who may book is set by the permissions of Level Booking."
+  },
+  {
+   "fieldname": "booking_hours",
+   "fieldtype": "Float",
+   "label": "Booking Lasts (Hours)",
+   "default": "24",
+   "non_negative": 1,
+   "depends_on": "enable_bookings"
+  },
+  {
+   "fieldname": "column_break_space",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_tidy_up",
+   "fieldtype": "Check",
+   "label": "Enable Tidy-up Plan",
+   "default": "0",
+   "description": "Suggests moves that empty half-used levels into others with room. Needs capacities on the levels."
+  },
+  {
+   "fieldname": "tidy_half_full",
+   "fieldtype": "Percent",
+   "label": "Half-empty Up To (%)",
+   "default": "50",
+   "depends_on": "enable_tidy_up"
+  },
+  {
+   "fieldname": "tidy_max_moves",
+   "fieldtype": "Int",
+   "label": "Moves at Most",
+   "default": "12",
+   "non_negative": 1,
+   "depends_on": "enable_tidy_up"
+  },
+  {
+   "fieldname": "route_start",
+   "fieldtype": "Link",
+   "label": "Walk Starts At",
+   "options": "Warehouse",
+   "depends_on": "enable_best_spot",
+   "description": "A level next to the packing bench or the dock."
   },
   {
    "fieldname": "replenishment_section",
@@ -718,7 +824,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-24 21:00:00.000000",
+ "modified": "2026-12-25 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",

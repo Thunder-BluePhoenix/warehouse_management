@@ -61,6 +61,8 @@ function lvTag(lv) {
 // store.colors = {level: [index in store.legend, text]}; a higher index needs more attention
 const hexInt = h => parseInt(h.slice(1), 16);
 const byFill = () => !store.colorBy || store.colorBy === 'Fill';
+const SPOT = 'Best spot', SPACE_API = 'warehouse_management.api.space.';  // the spots found for one item glow like a view
+const LISTS = {problems:'Open problems', owners:'Zone owners', spots:'Find the best spot', bookings:'Booked levels', tidy:'Tidy-up plan'};
 function lvPaint(lv) {  // {on: coloured at all, hex}
   if (byFill()) return {on:lvHasStock(lv), hex:FCH(lvFill(lv))};
   const c = store.colors[lv.wh];
@@ -271,6 +273,8 @@ const CSS = `
 .wt-pb-fix{margin-top:6px;height:26px;padding:0 10px;border-radius:5px;border:1px solid #16a34a;background:none;color:#16a34a;font-size:11px;font-weight:700;cursor:pointer}
 .wt-im-pb{margin-bottom:10px;color:#4a5568}
 .wt-own{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;font-size:12px;color:var(--wt-text);background:var(--wt-card);border:1px solid var(--wt-cb);border-radius:7px;padding:8px 10px;margin-bottom:7px;font-family:inherit}
+.wt-list-f{display:grid;gap:8px;margin-bottom:12px;font-size:12px}.wt-list-f label{display:grid;gap:3px}
+.wt-list-f input,.wt-list-f select{height:32px;padding:0 8px;border:1px solid var(--wt-border);border-radius:6px;background:var(--wt-card);color:var(--wt-text);font:inherit}
 button.wt-own{cursor:pointer}button.wt-own:hover{border-color:var(--wt-accent)}
 .wt-own.none{border-style:dashed}
 .wt-own-bad i{font-style:normal;font-size:10px;font-weight:700;color:#fff;background:#b45309;border-radius:4px;padding:1px 6px;margin:2px 4px 0 0;display:inline-block}
@@ -890,9 +894,13 @@ const store = reactive({
   mvDrag: null,      // the item being dragged: {it, slot, lv, x, y, over: {slot, lv} | null}
   mv: null,          // the Move dialog: {it, slot, lv, target, qty, batch, serials, info, error, saving}
   canReport: false,  // may this user report a problem
+  canBook: false,    // may this user book a level
+  spot: {item:'', qty:1, rows:null, busy:false},  // Find the best spot
+  bookings: [], bookLv: null, bookFor: '', bookHours: '',  // booked levels, and the one about to be booked
+  tidy: null,        // {moves, freed}
   problems: [],      // open problems of what is on screen (get_problems)
   owners: null,      // {areas, level_area} of what is on screen (get_owners)
-  listOpen: null,    // the list over the map: 'problems' | 'owners'
+  listOpen: null,    // the list over the map, one of LISTS
   wall: null,        // the live wall screen: {floors, at, title, moves, alerts, picks, moves_today, error}
   profiles: {},      // every WMS Settings by name: {labels, bay_fill, views, view_default, health, moves, problems, …}
   colorBy: null, legend: [], colors: {},  // Colour by; null until the first floor picks its settings' default
@@ -1857,6 +1865,7 @@ const actions = {
         store.canView = !!(access && access.can_view);
         store.canMove = !!(access && access.can_move);
         store.canReport = !!(access && access.can_report);
+        store.canBook = !!(access && access.can_book);
         store.profiles = (access && access.profiles) || {};
         store.defaultWs = access && access.default;
       } catch(e) {
@@ -1925,6 +1934,7 @@ const actions = {
   // colours for what is open; back to Fill when its settings do not offer the chosen view
   async loadColors(warehouse, ws) {
     const p = prof(ws), views = p.views || [];
+    if (store.colorBy===SPOT && p.spots && warehouse===store.spot.at) return;  // what was found keeps glowing
     if (store.colorBy===null) store.colorBy = p.view_default || 'Fill';
     if (store.colorBy!=='Fill' && !views.includes(store.colorBy)) store.colorBy = 'Fill';
     const seq = ++colorSeq, view = store.colorBy;
@@ -1942,7 +1952,8 @@ const actions = {
   async loadExtras(warehouse, ws, keepOwners=false) {
     const p=prof(ws), live=()=>openId()===warehouse;
     if (!keepOwners) { store.problems=[]; store.owners=null; }
-    if (!p.problems && store.listOpen==='problems' || !p.owners && store.listOpen==='owners') store.listOpen=null;
+    if (!keepOwners) { store.bookings=[]; store.tidy=null; store.bookLv=null; }
+    if (store.listOpen && !p[store.listOpen]) store.listOpen=null;
     const load=async (on, method, put)=>{
       if (!on) return;
       try { const d=await apiCall(method, {warehouse}); if (live()) put(d); }
@@ -1951,9 +1962,44 @@ const actions = {
     await Promise.all([
       load(p.problems, PROBLEMS_API+'get_problems', d=>{ store.problems=d||[]; if (store.curView==='3d') engine.drawPins(); }),
       load(p.owners && (!keepOwners || store.listOpen==='owners'), 'warehouse_management.api.owners.get_owners', d=>{ store.owners=d; }),
+      load(p.bookings, SPACE_API+'get_bookings', d=>{ store.bookings=d||[]; }),
+      load(p.tidy && store.listOpen==='tidy', SPACE_API+'get_tidy_plan', d=>{ store.tidy=d; }),
     ]);
   },
   reloadExtras() { const id=openId(); return id && actions.loadExtras(id, curWs(), true); },
+
+  // ── space: best spot, bookings, tidy-up ──
+  async findSpots() {
+    const s=store.spot, at=openId();
+    s.busy=true; s.rows=null;
+    try {
+      const rows=await apiCall(SPACE_API+'get_best_spots', {warehouse:at, item_code:s.item.trim(), qty:s.qty});
+      s.rows=rows; s.at=at;
+      store.legend=[{color:'#22d3ee', label:'Best spot'}, {color:'#0e7490', label:'Also good'}];
+      store.colors=Object.fromEntries(rows.map((r,i)=>[r.warehouse, [i?1:0, (i+1)+'. '+r.text]]));
+      store.colorBy=SPOT;
+      if (store.curView==='3d') redraw(true);
+    } catch(e) { notify(e.message||'Could not look for a spot', 'red'); }
+    finally { s.busy=false; }
+  },
+  askBook(lv) { store.bookLv=lv; store.bookFor=''; store.bookHours=''; if (store.listOpen!=='bookings') actions.openList('bookings'); },
+  async doBook() {
+    try {
+      await apiCall(SPACE_API+'book', {levels:store.bookLv.wh, booked_for:store.bookFor, hours:store.bookHours||0});
+      notify('Booked '+shortWh(store.bookLv.wh)); store.bookLv=null;
+    } catch(e) { notify(e.message||'Could not book it', 'red'); }
+    actions.reloadExtras();
+  },
+  async endBooking(b, arrived) {
+    try { await apiCall(SPACE_API+'end_booking', {name:b.name, arrived:arrived?1:0}); notify(arrived?'Marked as arrived':'Released'); }
+    catch(e) { notify(e.message||'Could not save', 'red'); }
+    actions.reloadExtras();
+  },
+  async tidyMove(m) {
+    let at=actions.findLevel(m.source);
+    if (!at) { await actions.goToHit({floor:m.floor, slot:m.slot, warehouse:m.source}); at=actions.findLevel(m.source); }
+    if (at) actions.openMove({c:m.item_code, n:m.item_name}, at.slot, at.lv, m.target);
+  },
 
   reportProblem(location) {
     if (!window.frappe) { window.location.href='/app/wms-scan?task=problem&location='+encodeURIComponent(location); return; }
@@ -2672,6 +2718,7 @@ const actions = {
       // a warning from the server stays on screen
       if (store.toast===toast) notify(done);
       await actions.refreshLevels([mv.lv.wh, mv.target]);
+      if (store.listOpen==='tidy') actions.reloadExtras();
     } catch(e) { mv.error=e.message||'The move was not posted'; }
     finally { mv.saving=false; }
   },
@@ -2912,10 +2959,13 @@ const Sidebar = defineComponent({
           <TreeNode v-for="r in store.treeRoots" :key="r.id" :node="r" :depth="0"/>
           <div v-if="!store.treeRoots.length" class="wt-t-empty">No warehouses to show</div>
         </div>
-        <div class="wt-sb-foot" v-if="health || has.problems || has.owners || has.wall">
+        <div class="wt-sb-foot" v-if="health || has.problems || has.owners || has.wall || has.spots || has.bookings || has.tidy">
           <a v-if="health" class="wt-sb-btn" :href="health">✚ Health Check</a>
           <button v-if="has.problems" class="wt-sb-btn" @click="actions.openList('problems')">⚠ Open problems{{store.problems.length?' ('+store.problems.length+')':''}}</button>
           <button v-if="has.owners" class="wt-sb-btn" @click="actions.openList('owners')">👤 Zone owners</button>
+          <button v-if="has.spots" class="wt-sb-btn" @click="actions.openList('spots')">✨ Find the best spot</button>
+          <button v-if="has.bookings" class="wt-sb-btn" @click="actions.openList('bookings')">🎟 Booked levels{{store.bookings.length?' ('+store.bookings.length+')':''}}</button>
+          <button v-if="has.tidy" class="wt-sb-btn" @click="actions.openList('tidy')">🧹 Tidy-up plan</button>
           <a v-if="has.wall" class="wt-sb-btn" target="_blank" :href="'/warehouse-3d?wall='+encodeURIComponent(openId())">📺 Live wall screen</a>
         </div>
         <div class="wt-sb-foot" v-if="store.canEdit">
@@ -3044,7 +3094,7 @@ const TopBar = defineComponent({
 // what the colours mean, and the switch between the views WMS Settings offers here
 const ColorBy = defineComponent({
   name: 'ColorBy',
-  setup(){ return {store, actions, views: computed(()=>prof(curWs()).views || [])}; },
+  setup(){ return {store, actions, views: computed(()=>[...(prof(curWs()).views || []), ...(store.colorBy===SPOT ? [SPOT] : [])])}; },
   template: `
     <label v-if="views.length" class="wt-colorby">Colour by
       <select :value="store.colorBy" @change="actions.setColorBy($event.target.value)">
@@ -3134,17 +3184,49 @@ const Problems = defineComponent({
 const ListPanel = defineComponent({
   name: 'ListPanel',
   components: {Problems},
-  setup(){ return {store, actions}; },
+  setup(){ return {store, actions, LISTS, fmt, shortWh, prof, curWs, day:(d)=>new Date(d.replace(' ','T')).toLocaleString(undefined, {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'})}; },
   template: `
-    <div v-if="store.listOpen" id="wt-list" role="dialog" :aria-label="store.listOpen==='problems'?'Open problems':'Zone owners'">
-      <div class="wt-list-hd"><b>{{store.listOpen==='problems' ? 'Open problems' : 'Zone owners'}}</b>
+    <div v-if="store.listOpen" id="wt-list" role="dialog" :aria-label="LISTS[store.listOpen]">
+      <div class="wt-list-hd"><b>{{LISTS[store.listOpen]}}</b>
         <button @click="store.listOpen=null" aria-label="Close">✕</button></div>
       <template v-if="store.listOpen==='problems'">
         <Problems :rows="store.problems" where="1"/>
         <div v-if="!store.problems.length" class="wt-pb-meta">Nothing is reported here.</div>
         <button v-if="store.canReport" class="wt-cfg-btn" @click="actions.reportProblem(store.mapMode?store.mapRoot:store.curGrp.id)">⚠ Report a problem</button>
       </template>
-      <template v-else-if="store.owners">
+      <template v-else-if="store.listOpen==='spots'">
+        <form class="wt-list-f" @submit.prevent="actions.findSpots()">
+          <label>Item code<input v-model="store.spot.item" required autocomplete="off"></label>
+          <label>Quantity<input type="number" step="any" min="0" inputmode="decimal" v-model="store.spot.qty" required></label>
+          <button class="wt-cfg-btn" :disabled="store.spot.busy">{{store.spot.busy?'Looking…':'Light up the best spots'}}</button>
+        </form>
+        <button v-for="(r,i) in store.spot.rows||[]" :key="r.warehouse" class="wt-own" @click="actions.goToHit(r)"><b>{{i+1}}. {{shortWh(r.warehouse)}}</b><span class="wt-pb-meta">{{r.text}}</span></button>
+        <div v-if="store.spot.rows && !store.spot.rows.length" class="wt-pb-meta">No {{l('Level')}} here has room for it.</div>
+      </template>
+      <template v-else-if="store.listOpen==='bookings'">
+        <form v-if="store.bookLv" class="wt-list-f" @submit.prevent="actions.doBook()">
+          <b>Book {{shortWh(store.bookLv.wh)}}</b>
+          <label>For<input v-model="store.bookFor" placeholder="A delivery, an order or a supplier" required></label>
+          <label>Hours<input type="number" min="0" step="any" v-model="store.bookHours" placeholder="As in WMS Settings"></label>
+          <button class="wt-cfg-btn">Book it</button>
+        </form>
+        <div v-for="b in store.bookings" :key="b.name" class="wt-own">
+          <b>{{b.booked_for || b.item_code || 'Booked'}}</b>
+          <button class="wt-pb-where" @click="actions.goToHit({floor:b.floor, slot:b.slot, warehouse:b.location})">{{shortWh(b.location)}}</button>
+          <span class="wt-pb-meta">until {{day(b.until)}} · {{b.by}}</span>
+          <div v-if="store.canBook"><button class="wt-pb-fix" @click="actions.endBooking(b, true)">✓ Arrived</button> <button class="wt-pb-fix" @click="actions.endBooking(b)">Release</button></div>
+        </div>
+        <div v-if="!store.bookings.length" class="wt-pb-meta">Nothing is booked. Click a {{l('Level')}} on the map, then Book.</div>
+      </template>
+      <template v-else-if="store.listOpen==='tidy' && store.tidy">
+        <p v-if="store.tidy.moves.length" class="wt-pb-meta">{{store.tidy.moves.length}} move{{store.tidy.moves.length>1?'s':''}}, and you get {{store.tidy.freed.length}} empty {{l('Level', store.tidy.freed.length!==1)}} back.</p>
+        <div v-else class="wt-pb-meta">Nothing to tidy: no half-used {{l('Level')}} fits into another.</div>
+        <div v-for="(m,i) in store.tidy.moves" :key="i" class="wt-own">
+          <b>{{fmt(m.qty)}} {{m.uom}} {{m.item_name}}</b><span>{{shortWh(m.source)}} → {{shortWh(m.target)}}</span>
+          <div><button class="wt-pb-fix" @click="actions.goToHit({floor:m.floor, slot:m.slot, warehouse:m.source})">Show</button> <button v-if="store.canMove && prof(curWs()).moves" class="wt-pb-fix" @click="actions.tidyMove(m)">Move</button></div>
+        </div>
+      </template>
+      <template v-else-if="store.listOpen==='owners' && store.owners">
         <component :is="a.warehouse?'button':'div'" v-for="a in store.owners.areas" :key="a.warehouse||''" :class="['wt-own', a.warehouse?'':'none']" @click="a.warehouse && actions.openArea(a)">
           <b>{{a.label || 'No one is responsible'}}</b><span v-if="a.person">👤 {{a.person}}</span>
           <span class="wt-pb-meta">{{a.levels}} {{l('Level', a.levels!==1)}}<template v-if="a.used!=null"> · {{Math.round(a.used/a.levels*100)}}% in use</template></span>
@@ -3213,6 +3295,7 @@ const DetailPanel = defineComponent({
         <div class="wt-dp-sub">{{zoneLabel(d.slot)}}{{d.lv.wh}} · {{fillText(d.lv)}}<span v-if="d.lv.bay_type"> · {{d.lv.bay_type}} bay</span><span v-if="d.lv.area"> · area {{fmt(d.lv.area)}}</span></div>
         <div v-if="lvNote(d.lv)" class="wt-dp-sub">{{store.colorBy}}: <b>{{lvNote(d.lv)}}</b></div>
         <div v-if="ownerOf(d.lv)" class="wt-dp-sub">👤 Responsible: <b>{{ownerOf(d.lv).person}}</b></div>
+        <div v-for="b in store.bookings.filter(b=>b.location===d.lv.wh)" :key="b.name" class="wt-dp-sub">🎟 Booked for <b>{{b.booked_for || b.item_code}}</b></div>
         <Problems :rows="pinsAt(d.lv.wh, d.slot.wh)"/>
         <template v-if="d.lv.totes?.length">
           <div v-if="!moves" class="wt-dp-sub">🧺 {{d.lv.totes.length}} tote{{d.lv.totes.length>1?'s':''}}: {{d.lv.totes.join(', ')}}</div>
@@ -3289,6 +3372,7 @@ const DetailPanel = defineComponent({
           </div>
         </div>
 
+        <button v-if="store.canBook && prof(d.slot.ws).bookings && !store.bookings.some(b=>b.location===d.lv.wh)" class="wt-cfg-btn" style="background:#0e7490" @click="actions.askBook(d.lv)">🎟 Book this {{l('Level', 0, d.slot.ws)}}</button>
         <button v-if="store.canReport && prof(d.slot.ws).problems" class="wt-cfg-btn" style="background:#b45309" @click="actions.reportProblem(d.lv.wh)">⚠ Report a problem</button>
         <button v-if="store.canEdit" class="wt-cfg-btn" @click="actions.openCfg(d.slot.wh)">⚙ Configure stack {{l('Level', 1, d.slot.ws)}}</button>
         <button v-if="store.canEdit" class="wt-cfg-btn" style="background:#475569" @click="actions.syncPutaway(d.slot.wh)"

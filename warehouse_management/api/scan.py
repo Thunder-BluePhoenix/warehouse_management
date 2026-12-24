@@ -7,7 +7,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, now_datetime
 
 from warehouse_management.api.warehouse_3d import _locate, _require_view_permission
 from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import settings_for
@@ -142,13 +142,28 @@ def suggest_putaway(item_code: str, qty: float = 1):
 	_require_view_permission()
 	from erpnext.stock.utils import get_stock_balance
 
+	from warehouse_management.api.space import booked
+
 	qty = flt(qty) or 1
-	for rule in frappe.get_list(
+	mine = frappe.get_all(
+		"Level Booking",
+		{"item_code": item_code, "status": "Booked", "until": [">", now_datetime()]},
+		pluck="location",
+		order_by="until",
+	)
+	for level in booked(mine):
+		if frappe.has_permission("Warehouse", "read", level):
+			return {"code": level, "label": level, "reason": _("Booked for it")}
+	rules = frappe.get_list(
 		"Putaway Rule",
 		filters={"item_code": item_code, "disable": 0},
 		fields=["warehouse", "stock_capacity"],
 		order_by="priority asc",
-	):
+	)
+	taken = booked([r.warehouse for r in rules])
+	for rule in rules:
+		if rule.warehouse in taken:
+			continue
 		if flt(rule.stock_capacity) - flt(get_stock_balance(item_code, rule.warehouse)) >= qty:
 			return {"code": rule.warehouse, "label": rule.warehouse, "reason": _("Putaway Rule")}
 

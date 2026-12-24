@@ -34,6 +34,7 @@ VIEW_FLAGS = {
 	"Idle Stock": "enable_idle_view",
 	"Expiry": "enable_expiry_view",
 	"Count Progress": "enable_count_view",
+	"Free to Sell": "enable_sellable_view",
 }
 ROWS = 50  # worst cases listed per Health Check section; the count covers all of them
 
@@ -372,6 +373,34 @@ def _count_progress(levels, level_of, settings):
 	return legend, out
 
 
+def _sellable(levels, level_of, settings):
+	"""How much of the stock is still free, item by item: units of different items are never added together."""
+	from warehouse_management.api.refill import _stock
+
+	items = frappe.get_all(
+		"Bin", {"warehouse": ["in", list(level_of) or [""]], "actual_qty": [">", 0]}, pluck="item_code"
+	)
+	legend = [
+		(GREEN, _("Free to sell")),
+		(AMBER, _("Partly promised")),
+		(RED, _("All promised")),
+	]
+	rows = {}
+	for b in _stock(set(items)):
+		if level_of.get(b.warehouse) == b.level:
+			free = flt(b.free) + (0 if cint(settings.sellable_counts_holds) else b.held)
+			rows.setdefault(b.level, []).append((max(min(free, b.actual_qty), 0), flt(b.actual_qty)))
+	out = {}
+	for lv, mine in rows.items():
+		some, whole = any(f for f, _q in mine), all(f >= q for f, q in mine)
+		if len(mine) == 1:
+			text = _("{0} of {1} free").format(f"{mine[0][0]:g}", f"{mine[0][1]:g}")
+		else:
+			text = _("{0} of {1} items have free stock").format(sum(1 for f, _q in mine if f), len(mine))
+		out[lv] = [0 if whole else 1 if some else 2, text]
+	return legend, out
+
+
 def _expiry_text(days):
 	if days < 0:
 		return _("Expired {0} days ago").format(-days)
@@ -385,6 +414,7 @@ _VIEWS = {
 	"Idle Stock": _idle,
 	"Expiry": _expiry,
 	"Count Progress": _count_progress,
+	"Free to Sell": _sellable,
 }
 
 
