@@ -16,6 +16,8 @@ const REFILL_API = "warehouse_management.api.refill.";
 const WAVE_API = "warehouse_management.api.wave.";
 const HISTORY_API = "warehouse_management.api.history.";
 const COUNTS_API = "warehouse_management.api.counts.";
+const TASKS_API = "warehouse_management.api.tasks.";
+const PRODUCTION_API = "warehouse_management.api.production.";
 const PRACTICE_API = "warehouse_management.api.practice.";
 
 class WmsScan {
@@ -90,13 +92,31 @@ class WmsScan {
 			change: () => this.load_count(),
 		});
 
+		this.work_field = page.add_field({
+			fieldname: "work_order",
+			fieldtype: "Link",
+			options: "Work Order",
+			label: __("Work Order"),
+			get_query: () => ({
+				filters: {
+					docstatus: 1,
+					status: ["in", ["Not Started", "In Process"]],
+					...this.demo_only(),
+				},
+			}),
+			change: () => this.load_material(),
+		});
 		this.area_field = page.add_field({
 			fieldname: "area",
 			fieldtype: "Link",
 			options: "Warehouse",
 			label: __("Area"),
 			get_query: () => ({ filters: { is_group: 1, disabled: 0, ...this.demo_only() } }),
-			change: () => (this.mode === "count" ? this.load_count() : this.load_refill()),
+			change: () =>
+				((
+					{ count: this.load_count, tasks: this.load_todo }[this.mode] ||
+					this.load_refill
+				).call(this)),
 		});
 
 		this.code = frappe.ui.form.make_control({
@@ -155,6 +175,7 @@ class WmsScan {
 
 	tasks(on = {}) {
 		return [
+			...(on.tasks ? [{ value: "tasks", label: __("What is next?") }] : []),
 			{ value: "putaway", label: __("Put away") },
 			{ value: "move", label: __("Move tote") },
 			...(on.refill ? [{ value: "refill", label: __("Refill") }] : []),
@@ -162,6 +183,7 @@ class WmsScan {
 			...(on.sort ? [{ value: "sort", label: __("Sort") }] : []),
 			{ value: "pack", label: __("Pack") },
 			{ value: "count", label: __("Count") },
+			...(on.production ? [{ value: "production", label: __("Issue to production") }] : []),
 			...(on.history ? [{ value: "history", label: __("Where did it go?") }] : []),
 			...(on.see ? [{ value: "see", label: __("Show on the map") }] : []),
 			...(on.problem ? [{ value: "problem", label: __("Report a problem") }] : []),
@@ -202,6 +224,8 @@ class WmsScan {
 			history: "enable_item_history",
 			see: "enable_scan_to_see",
 			problem: "enable_problem_pins",
+			tasks: "enable_task_queue",
+			production: "enable_production_issue",
 			suggest: "enable_count_suggestions", // part of the Count task
 			practice: "enable_practice_mode", // a switch over every task
 		};
@@ -239,6 +263,7 @@ class WmsScan {
 			this.wave_field,
 			this.pack_field,
 			this.count_field,
+			this.work_field,
 			this.area_field,
 			this.source_field,
 		])
@@ -342,6 +367,9 @@ class WmsScan {
 				next.batch_no || next.item_code,
 			];
 		}
+		if (this.mode === "tasks") return [__("Press Start on the first task.")];
+		if (this.mode === "production")
+			return [__("Practise the other tasks: the demo has no Work Orders.")];
 		if (this.mode === "history")
 			return [__("Scan an item to see where it has been."), p.history_item];
 		if (this.mode === "see") return [__("Scan a rack label to see it on the map."), p.level];
@@ -404,6 +432,8 @@ class WmsScan {
 		this.sort = null; // sort: the boxes of a picked wave
 		this.placed = null; // sort: where the last scan goes
 		this.sorted_serials = new Set();
+		this.todo = null; // tasks: what there is to do
+		this.material = null; // production: what the Work Order still needs
 		this.history = null; // history: the story of the last scan
 	}
 
@@ -416,10 +446,18 @@ class WmsScan {
 		this.count_field.$wrapper.toggle(mode === "count");
 		this.pack_field.$wrapper.toggle(mode === "pack");
 		this.area_field.$wrapper.toggle(
-			mode === "refill" || (mode === "count" && !!(this.on && this.on.suggest))
+			["refill", "tasks"].includes(mode) ||
+				(mode === "count" && !!(this.on && this.on.suggest))
 		);
+		this.work_field.$wrapper.toggle(mode === "production");
 		this.page.clear_primary_action();
-		if (mode === "putaway") {
+		if (mode === "tasks") {
+			this.page.set_primary_action(__("Refresh"), () => this.load_todo());
+			this.load_todo();
+		} else if (mode === "production") {
+			this.page.set_primary_action(__("Issue"), () => this.post_material());
+			this.load_material();
+		} else if (mode === "putaway") {
 			this.page.set_primary_action(__("Post"), () => this.post_putaway());
 		} else if (mode === "pick") {
 			this.page.set_primary_action(__("Finish Pick"), () => this.finish_pick());
@@ -596,6 +634,190 @@ class WmsScan {
 		this.lines = [];
 		this.render();
 		this.focus();
+	}
+
+	// ── what is next: the shared list of tasks ─────────
+	async load_todo() {
+		if (this.mode !== "tasks") return;
+		const r = await frappe.call({
+			method: TASKS_API + "get_tasks",
+			args: { warehouse: this.area() },
+		});
+		this.todo = r.message;
+		this.render();
+	}
+
+	on_tasks() {
+		this.fail(__("Press Start on a task first, then scan."));
+	}
+
+	async start_task(row) {
+		await frappe.call({
+			method: TASKS_API + "take",
+			args: { kind: row.kind, key: row.key },
+		});
+		const area = this.area_field.get_value();
+		if (row.kind === "Pick") return this.open_task("pick", row.key);
+		if (row.kind === "Refill") return this.mode_field.set_value("refill");
+		if (row.kind === "Put Away") {
+			await this.source_field.set_value(row.warehouse);
+			return this.mode_field.set_value("putaway");
+		}
+		await this.count_field.set_value(row.key);
+		await this.mode_field.set_value("count");
+		if (area) this.area_field.set_value(area);
+	}
+
+	give_task(row) {
+		frappe.prompt(
+			{
+				fieldname: "user",
+				fieldtype: "Link",
+				options: "User",
+				label: __("Give to"),
+				reqd: 1,
+			},
+			async ({ user }) => {
+				await frappe.call({
+					method: TASKS_API + "take",
+					args: { kind: row.kind, key: row.key, user },
+				});
+				this.load_todo();
+			},
+			row.title
+		);
+	}
+
+	async drop_task(row) {
+		await frappe.call({ method: TASKS_API + "drop", args: { kind: row.kind, key: row.key } });
+		this.load_todo();
+	}
+
+	render_todo(esc) {
+		if (!this.todo) return ["", ""];
+		const { rows, can_assign } = this.todo;
+		const free = rows.find((r) => r.mine || !r.by);
+		const prompt = free
+			? __("Next: {0}", [`<b>${__(free.kind)}</b> ${esc(free.title)}`])
+			: __("Nothing is waiting");
+		const list = rows
+			.map(
+				(r, i) => `<div class="wms-row ${
+					r === free ? "next" : r.by && !r.mine ? "done" : ""
+				}">
+				<div><b>${__(r.kind)}</b> ${esc(r.title)}<div class="text-muted">${esc(r.text)}${
+					r.by ? " · " + (r.mine ? __("yours") : esc(r.by_name)) : ""
+				}</div></div>
+				<div class="wms-count">
+					${
+						can_assign
+							? `<button class="btn btn-sm btn-default" data-give="${i}">${__(
+									"Give to…"
+							  )}</button>`
+							: ""
+					}
+					${
+						r.mine
+							? `<button class="btn btn-sm btn-default" data-put-back="${i}">${__(
+									"Put Back"
+							  )}</button>`
+							: ""
+					}
+					${
+						r.by && !r.mine
+							? ""
+							: `<button class="btn btn-sm btn-primary" data-start="${i}">${__(
+									"Start"
+							  )}</button>`
+					}
+				</div></div>`
+			)
+			.join("");
+		return [prompt, list];
+	}
+
+	// ── issue to production ────────────────────────────
+	async load_material() {
+		if (this.mode !== "production") return;
+		const name = this.work_field.get_value();
+		this.material = null;
+		this.lines = [];
+		this.at = null;
+		if (!(await this.may_open("Work Order", name))) return;
+		if (name) {
+			const r = await frappe.call({
+				method: PRODUCTION_API + "get_material",
+				args: { work_order: name },
+			});
+			this.material = r.message;
+		}
+		this.render();
+		this.focus();
+	}
+
+	scanned(item_code) {
+		return this.lines
+			.filter((l) => l.item_code === item_code)
+			.reduce((sum, l) => sum + l.qty, 0);
+	}
+
+	on_production(s) {
+		if (!this.material) return this.fail(__("Choose the Work Order first."));
+		if (s.kind === "location" || s.kind === "tote") {
+			this.at = s;
+			return;
+		}
+		const warehouse = s.kind === "serial" ? s.warehouse : this.at && this.at.warehouse;
+		if (!warehouse) return this.fail(__("Scan where you take it from first."));
+		const row = this.material.rows.find((r) => r.item_code === s.item_code);
+		if (!row) return this.fail(__("{0} is not needed for this Work Order.", [s.item_code]));
+		if (s.serial_no && this.lines.some((l) => l.serial_no === s.serial_no))
+			return this.fail(__("Already scanned."));
+		const qty = s.kind === "serial" ? 1 : this.qty.get_value() || 1;
+		if (this.scanned(s.item_code) + qty > row.left + 0.001)
+			return this.fail(
+				__("Only {0} more is needed.", [row.left - this.scanned(s.item_code)])
+			);
+		this.lines.push({
+			item_code: s.item_code,
+			qty,
+			warehouse,
+			serial_no: s.serial_no,
+			batch_no: s.batch_no,
+		});
+		this.qty.set_value(1);
+		frappe.utils.play_sound("click");
+	}
+
+	async post_material() {
+		if (!this.material || !this.lines.length) return this.fail(__("Nothing scanned yet."));
+		const r = await frappe.call({
+			method: PRODUCTION_API + "issue",
+			args: { work_order: this.material.name, lines: this.lines },
+			freeze: true,
+		});
+		frappe.show_alert({ message: __("Issued: {0}", [r.message]), indicator: "green" });
+		frappe.utils.play_sound("submit");
+		await this.load_material();
+	}
+
+	render_production(esc) {
+		if (!this.material) return [__("Choose a Work Order"), ""];
+		const left = (r) => r.left - this.scanned(r.item_code);
+		const next = this.material.rows.find((r) => left(r) > 0);
+		const prompt = !next
+			? __("Everything is there: press Issue")
+			: this.at
+			? __("At {0}: scan the material", [`<b>${esc(this.at.label)}</b>`])
+			: __("Scan the level you take from, then the material");
+		const list = this.material.rows
+			.map(
+				(r) => `<div class="wms-row ${left(r) <= 0 ? "done" : r === next ? "next" : ""}">
+				<div><b>${esc(r.item_code)}</b> ${esc(r.item_name || "")}</div>
+				<div class="wms-count">${r.needed - left(r)} / ${r.needed} ${esc(r.uom || "")}</div></div>`
+			)
+			.join("");
+		return [prompt, list];
 	}
 
 	// ── move tote ──────────────────────────────────────
@@ -1188,7 +1410,11 @@ class WmsScan {
 		const esc = frappe.utils.escape_html;
 		let prompt = "";
 		let list = "";
-		if (this.mode === "putaway") {
+		if (this.mode === "tasks") {
+			[prompt, list] = this.render_todo(esc);
+		} else if (this.mode === "production") {
+			[prompt, list] = this.render_production(esc);
+		} else if (this.mode === "putaway") {
 			prompt = this.item
 				? __("{0}: scan where it goes", [`<b>${esc(this.item.item_code)}</b>`]) +
 				  (this.item.suggestion
@@ -1314,8 +1540,12 @@ class WmsScan {
 		this.render_practice(esc);
 		this.$body
 			.find(".wms-qty")
-			.toggle(!["move", "history", "see", "problem"].includes(this.mode));
+			.toggle(!["move", "history", "see", "problem", "tasks"].includes(this.mode));
 		const $list = this.$body.find(".wms-list").html(list);
+		const task = (e, key) => this.todo.rows[+$(e.currentTarget).attr(key)];
+		$list.find("[data-start]").on("click", (e) => this.start_task(task(e, "data-start")));
+		$list.find("[data-give]").on("click", (e) => this.give_task(task(e, "data-give")));
+		$list.find("[data-put-back]").on("click", (e) => this.drop_task(task(e, "data-put-back")));
 		$list
 			.find("[data-close]")
 			.on("click", (e) => this.close_box($(e.currentTarget).attr("data-close")));

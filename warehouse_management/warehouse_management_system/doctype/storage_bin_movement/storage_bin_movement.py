@@ -6,6 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 
+from warehouse_management.api.quarantine import follow_level
 from warehouse_management.warehouse_rules import (
 	check_tote_move,
 	floor_of,
@@ -38,6 +39,7 @@ class StorageBinMovement(Document):
 			# System-managed warehouse; the permitted act is this movement (see Storage Bin)
 			warehouse.parent_warehouse = parent
 			warehouse.save(ignore_permissions=True)
+		follow_level(tote.warehouse, self.to_location)
 		tote.db_set({"location": self.to_location, "last_moved_on": now_datetime()})
 		for location in (self.from_location, self.to_location):
 			queue_floor_refresh(floor_of(location))

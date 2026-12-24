@@ -1,0 +1,51 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-25 11:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "group_a",
+  "group_b",
+  "metres"
+ ],
+ "fields": [
+  {
+   "fieldname": "group_a",
+   "fieldtype": "Link",
+   "label": "These Goods",
+   "options": "Item Group",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "group_b",
+   "fieldtype": "Link",
+   "label": "Away From",
+   "options": "Item Group",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "metres",
+   "fieldtype": "Float",
+   "label": "At Least (Metres)",
+   "default": "10",
+   "non_negative": 1,
+   "in_list_view": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-25 11:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Warehouse Management System",
+ "name": "WMS Keep Apart",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "istable": 1
+}

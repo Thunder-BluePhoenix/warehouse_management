@@ -321,6 +321,16 @@ def get_pick(pick_list: str):
 			}
 		)
 	rows.sort(key=lambda x: x.pop("_order"))
+	first, metres = next((r["level"] for r in rows if r["level"]), None), None
+	settings = settings_for(first)
+	if first and cint(settings.get("enable_walking_route")):
+		from warehouse_management.api.route import order
+
+		# from where the picker is: what is done keeps its place at the top
+		todo = [r for r in rows if r["picked"] < r["qty"] and r["level"]]
+		walk, metres = order([r["level"] for r in todo], settings.route_start, settings.route_end)
+		at = {lv: i for i, lv in enumerate(walk)}
+		rows.sort(key=lambda r: at.get(r["level"], -1) if r in todo else -1)
 	orders = len({r["sales_order"] for r in rows if r["sales_order"]})
 	if orders > 1 and wave_enabled(doc.parent_warehouse or doc.locations[0].warehouse):
 		rows = _merge_orders(rows)
@@ -330,6 +340,7 @@ def get_pick(pick_list: str):
 		"purpose": doc.purpose,
 		"orders": orders,
 		"emails_customer": _emails_customer(doc),
+		"metres": metres,
 		"rows": rows,
 	}
 

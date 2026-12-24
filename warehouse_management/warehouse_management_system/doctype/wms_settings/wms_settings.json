@@ -75,6 +75,20 @@
   "tidy_half_full",
   "tidy_max_moves",
   "route_start",
+  "flow_section",
+  "enable_quarantine",
+  "quarantine_role",
+  "quarantine_needs_inspection",
+  "enable_danger_check",
+  "keep_apart",
+  "danger_action",
+  "column_break_flow",
+  "enable_walking_route",
+  "route_end",
+  "enable_task_queue",
+  "task_order",
+  "task_hours",
+  "enable_production_issue",
   "reports_section",
   "enable_space_cost",
   "rent_per_area",
@@ -595,8 +609,105 @@
    "fieldtype": "Link",
    "label": "Walk Starts At",
    "options": "Warehouse",
-   "depends_on": "eval:doc.enable_best_spot || doc.enable_slotting",
+   "depends_on": "eval:doc.enable_best_spot || doc.enable_slotting || doc.enable_walking_route || doc.health_more_checks",
    "description": "A level next to the packing bench or the dock."
+  },
+  {
+   "fieldname": "flow_section",
+   "fieldtype": "Section Break",
+   "label": "Safety and Flow"
+  },
+  {
+   "fieldname": "enable_quarantine",
+   "fieldtype": "Check",
+   "label": "Enable Quarantine",
+   "default": "0",
+   "description": "Nothing may leave a level with Is Rejected Warehouse ticked until somebody releases it."
+  },
+  {
+   "fieldname": "quarantine_role",
+   "fieldtype": "Link",
+   "label": "Who May Release",
+   "options": "Role",
+   "depends_on": "enable_quarantine",
+   "description": "Left empty: everybody who may submit Stock Entries."
+  },
+  {
+   "fieldname": "quarantine_needs_inspection",
+   "fieldtype": "Check",
+   "label": "Needs an Accepted Quality Inspection",
+   "default": "0",
+   "depends_on": "enable_quarantine"
+  },
+  {
+   "fieldname": "enable_danger_check",
+   "fieldtype": "Check",
+   "label": "Enable Danger Check",
+   "default": "0",
+   "description": "Finds goods that stand too close together, and shows exits and extinguishers (Safety Point)."
+  },
+  {
+   "fieldname": "keep_apart",
+   "fieldtype": "Table",
+   "label": "Keep Apart",
+   "options": "WMS Keep Apart",
+   "depends_on": "enable_danger_check"
+  },
+  {
+   "fieldname": "danger_action",
+   "fieldtype": "Select",
+   "label": "When Goods Are Put Too Close",
+   "options": "Warn\nBlock",
+   "default": "Warn",
+   "depends_on": "enable_danger_check"
+  },
+  {
+   "fieldname": "column_break_flow",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_walking_route",
+   "fieldtype": "Check",
+   "label": "Enable Walking Route",
+   "default": "0",
+   "description": "Puts the stops of a pick in a short walking order and draws the walk on the map."
+  },
+  {
+   "fieldname": "route_end",
+   "fieldtype": "Link",
+   "label": "Walk Ends At",
+   "options": "Warehouse",
+   "depends_on": "enable_walking_route"
+  },
+  {
+   "fieldname": "enable_task_queue",
+   "fieldtype": "Check",
+   "label": "Enable the Task Queue",
+   "default": "0",
+   "description": "WMS Scan gets one list of picks, refills, put-aways and counts, which people take or are given."
+  },
+  {
+   "fieldname": "task_order",
+   "fieldtype": "Small Text",
+   "label": "Order of the Tasks",
+   "default": "Pick\nRefill\nPut Away\nCount",
+   "depends_on": "enable_task_queue",
+   "description": "One per line."
+  },
+  {
+   "fieldname": "task_hours",
+   "fieldtype": "Float",
+   "label": "A Task Is Free Again After (Hours)",
+   "default": "4",
+   "non_negative": 1,
+   "depends_on": "enable_task_queue"
+  },
+  {
+   "fieldname": "enable_production_issue",
+   "fieldtype": "Check",
+   "label": "Enable Issue to Production",
+   "default": "0",
+   "description": "WMS Scan can issue the material of a Work Order from the levels it is scanned on."
   },
   {
    "fieldname": "reports_section",
@@ -974,7 +1085,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-25 10:00:00.000000",
+ "modified": "2026-12-25 11:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",

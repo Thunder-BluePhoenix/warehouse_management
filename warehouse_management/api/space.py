@@ -45,6 +45,17 @@ def _item(item_code):
 	return item
 
 
+def located(rows):
+	"""Rows with a `warehouse` get the floor and slot it is on, so that the map can open it."""
+	from warehouse_management.api.warehouse_3d import _locate
+
+	where = _locate(list({r["warehouse"] for r in rows if r.get("warehouse")}))
+	for r in rows:
+		at = where.get(r.get("warehouse")) or {}
+		r["floor"], r["slot"] = at.get("floor"), at.get("slot")
+	return rows
+
+
 class Shelves:
 	"""What each level holds and what still fits, kept up to date while a plan is being made."""
 

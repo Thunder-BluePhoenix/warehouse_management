@@ -304,5 +304,7 @@ doc_events = {
 		dt: {"before_submit": "warehouse_management.warehouse_rules.validate_storage_rules"}
 		for dt in ("Stock Entry", "Purchase Receipt", "Purchase Invoice", "Stock Reconciliation")
 	},
+	"Delivery Note": {"before_submit": "warehouse_management.api.quarantine.guard"},
+	"Sales Invoice": {"before_submit": "warehouse_management.api.quarantine.guard"},
 	"Stock Ledger Entry": {"on_submit": "warehouse_management.warehouse_rules.queue_viewer_refresh"},
 }

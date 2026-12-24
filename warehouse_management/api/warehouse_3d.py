@@ -684,6 +684,12 @@ def get_user_access():
 	}
 
 
+# the lists the map can open: {name: its checkbox in WMS Settings}
+PANELS = {
+	"route": "enable_walking_route",
+	"quarantine": "enable_quarantine",
+	"danger": "enable_danger_check",
+}
 # the reports the map links to: {name: its checkbox in WMS Settings}
 REPORTS = {
 	"Cost of Space": "enable_space_cost",
@@ -709,6 +715,7 @@ def _profile(settings):
 		"spots": cint(settings.get("enable_best_spot")),
 		"bookings": cint(settings.get("enable_bookings")),
 		"tidy": cint(settings.get("enable_tidy_up")),
+		"panels": [panel for panel, flag in PANELS.items() if cint(settings.get(flag))],
 		"bank": cint(settings.get("enable_bank_report")) and can_see_value(settings),
 		"reports": [name for name, flag in REPORTS.items() if cint(settings.get(flag))],
 	}
