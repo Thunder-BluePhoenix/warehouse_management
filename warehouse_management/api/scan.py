@@ -163,6 +163,10 @@ def putaway(source_warehouse: str, lines: str | list):
 	lines: [{item_code, qty, target, serial_no?, batch_no?}]"""
 	if isinstance(lines, str):
 		lines = json.loads(lines)
+	return {"stock_entry": post_transfer(source_warehouse, lines, _("Put-away (WMS Scan)"))}
+
+
+def post_transfer(source_warehouse, lines, remarks):
 	if not lines:
 		frappe.throw(_("Nothing to put away."))
 	company = frappe.db.get_value("Warehouse", source_warehouse, "company")
@@ -188,13 +192,13 @@ def putaway(source_warehouse: str, lines: str | list):
 			"doctype": "Stock Entry",
 			"stock_entry_type": "Material Transfer",
 			"company": company,
-			"remarks": _("Put-away (WMS Scan)"),
+			"remarks": remarks,
 			"items": rows,
 		}
 	)
 	entry.insert()
 	entry.submit()
-	return {"stock_entry": entry.name}
+	return entry.name
 
 
 # ── picking ────────────────────────────────────────────────

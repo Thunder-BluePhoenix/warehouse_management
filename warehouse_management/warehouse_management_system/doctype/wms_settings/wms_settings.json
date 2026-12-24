@@ -33,7 +33,34 @@
   "bay_fill",
   "warehouse_fields",
   "column_break_view_3d",
-  "serial_no_fields"
+  "serial_no_fields",
+  "features_tab",
+  "color_by_section",
+  "enable_color_by",
+  "color_by_default",
+  "column_break_color_by",
+  "enable_money_view",
+  "enable_safety_view",
+  "enable_traffic_view",
+  "enable_idle_view",
+  "enable_expiry_view",
+  "health_section",
+  "enable_health_check",
+  "column_break_health",
+  "count_overdue_days",
+  "limits_section",
+  "idle_days",
+  "expiry_days",
+  "traffic_days",
+  "column_break_limits",
+  "safety_heavy_kg",
+  "safety_high_level",
+  "value_high",
+  "value_roles",
+  "replenishment_section",
+  "enable_replenishment",
+  "demo_section",
+  "enable_demo_warehouse"
  ],
  "fields": [
   {
@@ -205,11 +232,197 @@
    "fieldtype": "Small Text",
    "label": "Serial No Fields to Show",
    "description": "Fieldnames of Serial No, one per line, shown with each serial number on a level (for example a registration number)."
+  },
+  {
+   "fieldname": "features_tab",
+   "fieldtype": "Tab Break",
+   "label": "Features"
+  },
+  {
+   "fieldname": "color_by_section",
+   "fieldtype": "Section Break",
+   "label": "Map Colours",
+   "description": "Everything here is off until you tick it. Switching a feature off hides it and stops the server from answering for it."
+  },
+  {
+   "fieldname": "enable_color_by",
+   "fieldtype": "Check",
+   "label": "Enable Colour By",
+   "default": "0",
+   "description": "Adds a Colour by list to the map, in 3D and 2D."
+  },
+  {
+   "fieldname": "color_by_default",
+   "fieldtype": "Select",
+   "label": "Colour the Map By",
+   "options": "Fill\nStock Value\nSafety\nTraffic\nIdle Stock\nExpiry",
+   "default": "Fill",
+   "depends_on": "eval:doc.enable_color_by",
+   "description": "What the map opens with. Used only if that view is enabled."
+  },
+  {
+   "fieldname": "column_break_color_by",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_money_view",
+   "fieldtype": "Check",
+   "label": "Enable Stock Value (Money View)",
+   "default": "0",
+   "depends_on": "eval:doc.enable_color_by"
+  },
+  {
+   "fieldname": "enable_safety_view",
+   "fieldtype": "Check",
+   "label": "Enable Safety",
+   "default": "0",
+   "depends_on": "eval:doc.enable_color_by",
+   "description": "Overloaded levels, and heavy goods stored high up."
+  },
+  {
+   "fieldname": "enable_traffic_view",
+   "fieldtype": "Check",
+   "label": "Enable Traffic",
+   "default": "0",
+   "depends_on": "eval:doc.enable_color_by",
+   "description": "The busiest and the unused levels."
+  },
+  {
+   "fieldname": "enable_idle_view",
+   "fieldtype": "Check",
+   "label": "Enable Idle Stock",
+   "default": "0",
+   "depends_on": "eval:doc.enable_color_by",
+   "description": "Days since the stock on a level last moved."
+  },
+  {
+   "fieldname": "enable_expiry_view",
+   "fieldtype": "Check",
+   "label": "Enable Expiry",
+   "default": "0",
+   "depends_on": "eval:doc.enable_color_by"
+  },
+  {
+   "fieldname": "health_section",
+   "fieldtype": "Section Break",
+   "label": "Warehouse Health Check"
+  },
+  {
+   "fieldname": "enable_health_check",
+   "fieldtype": "Check",
+   "label": "Enable Health Check",
+   "default": "0",
+   "description": "One page that lists idle stock, expiring batches, overfull levels and locations not counted recently."
+  },
+  {
+   "fieldname": "column_break_health",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "count_overdue_days",
+   "fieldtype": "Int",
+   "label": "Count Every (Days)",
+   "default": "90",
+   "non_negative": 1,
+   "depends_on": "eval:doc.enable_health_check",
+   "description": "A location with stock is listed when its last approved Cycle Count is older than this."
+  },
+  {
+   "fieldname": "limits_section",
+   "fieldtype": "Section Break",
+   "label": "Limits and Access",
+   "depends_on": "eval:doc.enable_color_by || doc.enable_health_check"
+  },
+  {
+   "fieldname": "idle_days",
+   "fieldtype": "Int",
+   "label": "Idle After (Days)",
+   "default": "90",
+   "non_negative": 1,
+   "depends_on": "eval:doc.enable_idle_view || doc.enable_health_check"
+  },
+  {
+   "fieldname": "expiry_days",
+   "fieldtype": "Int",
+   "label": "Expiry Warning (Days)",
+   "default": "30",
+   "non_negative": 1,
+   "depends_on": "eval:doc.enable_expiry_view || doc.enable_health_check"
+  },
+  {
+   "fieldname": "traffic_days",
+   "fieldtype": "Int",
+   "label": "Traffic Period (Days)",
+   "default": "30",
+   "non_negative": 1,
+   "depends_on": "eval:doc.enable_traffic_view"
+  },
+  {
+   "fieldname": "column_break_limits",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "safety_heavy_kg",
+   "fieldtype": "Float",
+   "label": "Heavy From (kg)",
+   "default": "200",
+   "non_negative": 1,
+   "depends_on": "eval:doc.enable_safety_view"
+  },
+  {
+   "fieldname": "safety_high_level",
+   "fieldtype": "Int",
+   "label": "High From Level",
+   "default": "3",
+   "non_negative": 1,
+   "depends_on": "eval:doc.enable_safety_view",
+   "description": "1 is the ground level. Heavy goods on this level or above are flagged; parking floors are left out."
+  },
+  {
+   "fieldname": "value_high",
+   "fieldtype": "Float",
+   "label": "High Value From",
+   "default": "0",
+   "non_negative": 1,
+   "depends_on": "eval:doc.enable_money_view",
+   "description": "A level worth this much takes the strongest colour. 0 uses the most valuable level on the map."
+  },
+  {
+   "fieldname": "value_roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Roles That See Stock Value Here",
+   "options": "Has Role",
+   "depends_on": "eval:doc.enable_money_view || doc.enable_health_check",
+   "description": "For Money View and the Health Check. Empty means Stock Manager and System Manager. ERPNext's own reports and the level's stock list keep their own permissions."
+  },
+  {
+   "fieldname": "replenishment_section",
+   "fieldtype": "Section Break",
+   "label": "Replenishment"
+  },
+  {
+   "fieldname": "enable_replenishment",
+   "fieldtype": "Check",
+   "label": "Enable Replenishment",
+   "default": "0",
+   "description": "Adds a Refill task to WMS Scan: picking levels that fell to their minimum, and where to take the stock from. Set the minimum and maximum in Refill Rule."
+  },
+  {
+   "fieldname": "demo_section",
+   "fieldtype": "Section Break",
+   "label": "Demo Warehouse"
+  },
+  {
+   "fieldname": "enable_demo_warehouse",
+   "fieldtype": "Check",
+   "label": "Enable Demo Warehouse",
+   "default": "0",
+   "description": "Adds buttons here to create and remove a sample warehouse. It lives in its own company, WMS Demo, so your stock and accounts are not touched."
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-05 20:00:00.000000",
+ "modified": "2026-12-24 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",

@@ -101,7 +101,7 @@ class TestWarehouseMap(IntegrationTestCase):
 		)
 
 	def test_writes_are_post_only_and_need_edit_rights(self):
-		self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[api.save_positions], ["POST"])
+		self.assertEqual(list(frappe.allowed_http_methods_for_whitelisted_func[api.save_positions]), ["POST"])
 		email = f"wm-map-reader-{self.tag.lower()}@example.com"
 		frappe.get_doc(doctype="User", email=email, first_name="Map", send_welcome_email=0,
 			roles=[{"role": "Stock User"}]).insert(ignore_permissions=True)  # fmt: skip
