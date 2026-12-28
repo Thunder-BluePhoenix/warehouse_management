@@ -284,7 +284,7 @@ def _name(code):
 
 
 def _rate(code):
-	return PRICE.get(code.split("-")[0], 40 + sum(map(ord, code)) % 12 * 15)
+	return PRICE.get(code.split("-")[0], 40 + sum(ord(c) for c in code) % 12 * 15)
 
 
 def build(company, root, prefix, hsn=None, group=None):
