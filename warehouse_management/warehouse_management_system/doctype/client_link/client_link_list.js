@@ -3,7 +3,9 @@
 
 frappe.listview_settings["Client Link"] = {
 	onload(list) {
-		list.page.set_primary_action(__("New Link"), () =>
+		// a link is only made by new_link, so nobody may "create" one and the list hides its own button;
+		// it draws the button again after every refresh and selection
+		const new_link = () =>
 			frappe.prompt(
 				[
 					{
@@ -51,7 +53,9 @@ frappe.listview_settings["Client Link"] = {
 					list.refresh();
 				},
 				__("New Link")
-			)
-		);
+			);
+
+		list.set_primary_action = () => list.page.set_primary_action(__("New Link"), new_link);
+		list.set_primary_action();
 	},
 };

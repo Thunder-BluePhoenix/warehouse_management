@@ -347,6 +347,8 @@ def remove_demo():
 		places = frappe.get_all("Warehouse", {"company": COMPANY}, pluck="name")
 		for doctype, field in (("Warehouse Task", "location"), ("Safety Point", "beside")):  # nor do these
 			frappe.db.delete(doctype, {field: ["in", places or [""]]})
+		# the company takes its warehouses along without their child rows
+		frappe.db.delete("Warehouse UOM Capacity", {"parent": ["in", places or [""]]})
 		create_transaction_deletion_record(COMPANY)
 		frappe.db.delete(
 			"Storage Bin Movement", {"storage_bin": ["in", totes or [""]]}
