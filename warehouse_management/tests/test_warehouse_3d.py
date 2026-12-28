@@ -5,17 +5,21 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from warehouse_management.api import (
+	audit,
 	channels,
 	clients,
 	counts,
+	couriers,
 	move,
 	offline,
 	practice,
 	problems,
 	production,
+	returns,
 	space,
 	tasks,
 	tools,
+	yard,
 )
 from warehouse_management.api import warehouse_3d as api
 from warehouse_management.api import warehouse_3d_setup as setup_api
@@ -53,6 +57,13 @@ WRITE_ENDPOINTS = [
 	tools.take_back,
 	tasks.drop,
 	production.issue,
+	returns.post,
+	couriers.make_parcel,
+	couriers.hand_over,
+	couriers.cancel_parcel,
+	audit.sign,
+	yard.set_vehicle,
+	yard.move,
 ]
 
 

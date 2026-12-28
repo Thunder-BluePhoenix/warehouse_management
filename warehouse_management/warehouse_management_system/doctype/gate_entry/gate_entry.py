@@ -6,6 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt
 
+from warehouse_management.api import yard
 from warehouse_management.api.docks import follow_gate
 
 
@@ -65,8 +66,11 @@ class GateEntry(Document):
 		entry.submit()
 		self.db_set("stock_entry", entry.name)
 		follow_gate(self, arrived=True)
+		yard.follow_gate(self)
 
 	def on_cancel(self):
 		if self.stock_entry and frappe.db.get_value("Stock Entry", self.stock_entry, "docstatus") == 1:
-			frappe.get_doc("Stock Entry", self.stock_entry).cancel()
+			entry = frappe.get_doc("Stock Entry", self.stock_entry)
+			entry.flags.wms_signature = self.flags.wms_signature
+			entry.cancel()
 		follow_gate(self, arrived=False)

@@ -136,7 +136,10 @@ def move_item(
 		"serial_no": "\n".join(serials),
 		"batch_no": batch_no,
 	}
-	return {"stock_entry": post_transfer(row.warehouse, [line], _("Moved on the warehouse map")), "qty": qty}
+	return {
+		"stock_entry": post_transfer(row.warehouse, [line], _("Moved on the warehouse map"), may_wait=True),
+		"qty": qty,
+	}
 
 
 @frappe.whitelist(methods=["POST"])

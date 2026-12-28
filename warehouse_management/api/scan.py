@@ -208,16 +208,18 @@ def putaway(source_warehouse: str, lines: str | list):
 	lines: [{item_code, qty, target, serial_no?, batch_no?}]"""
 	if isinstance(lines, str):
 		lines = json.loads(lines)
-	return {"stock_entry": post_transfer(source_warehouse, lines, _("Put-away (WMS Scan)"))}
+	return {"stock_entry": post_transfer(source_warehouse, lines, _("Put-away (WMS Scan)"), may_wait=True)}
 
 
-def post_transfer(source_warehouse, lines, remarks, to=None):
-	"""`to`: one warehouse for every line that need not be a storage level, instead of each line's target."""
+def post_transfer(source_warehouse, lines, remarks, to=None, may_wait=False):
+	"""`to`: one warehouse for every line that need not be a storage level, instead of each line's target.
+	`may_wait`: what needs a signature stays a draft, to be signed in its form, instead of being refused."""
 	if not lines:
 		frappe.throw(_("Nothing to put away."))
 	company = frappe.db.get_value("Warehouse", source_warehouse, "company")
 	if not company:
 		frappe.throw(_("Pick the warehouse the stock comes from."))
+	from warehouse_management.api.audit import needs
 
 	rows = []
 	for line in lines:
@@ -243,6 +245,15 @@ def post_transfer(source_warehouse, lines, remarks, to=None):
 		}
 	)
 	entry.insert()
+	if may_wait and needs(entry, "submit"):
+		frappe.msgprint(
+			_("{0} waits for your signature: open it and press Submit.").format(
+				frappe.utils.get_link_to_form("Stock Entry", entry.name)
+			),
+			title=_("Signature needed"),
+			indicator="orange",
+		)
+		return entry.name
 	entry.submit()
 	return entry.name
 

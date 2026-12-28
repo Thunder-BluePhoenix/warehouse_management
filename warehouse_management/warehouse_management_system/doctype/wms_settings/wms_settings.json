@@ -47,6 +47,11 @@
   "enable_count_view",
   "enable_sellable_view",
   "sellable_counts_holds",
+  "bins_section",
+  "enable_bin_view",
+  "column_break_bins",
+  "bin_view_shows",
+  "bin_view_first",
   "health_section",
   "enable_health_check",
   "column_break_health",
@@ -96,6 +101,15 @@
   "enable_layout_trial",
   "trial_role",
   "enable_floor_plan",
+  "returns_section",
+  "enable_returns",
+  "returns_level",
+  "returns_damaged_level",
+  "return_reasons",
+  "column_break_returns",
+  "enable_courier_labels",
+  "courier_label_width",
+  "courier_label_height",
   "docks_section",
   "enable_dock_appointments",
   "docks",
@@ -144,6 +158,19 @@
   "scorecard_late_days",
   "enable_bank_report",
   "bank_disclaimer",
+  "yard_section",
+  "enable_vehicle_yard",
+  "column_break_yard",
+  "yard_statuses",
+  "yard_long_days",
+  "audit_section",
+  "enable_audit_trail",
+  "sign_cancel",
+  "sign_counts",
+  "sign_release",
+  "column_break_audit",
+  "enable_validation",
+  "validation_tests",
   "replenishment_section",
   "enable_replenishment",
   "wave_section",
@@ -379,7 +406,7 @@
    "fieldname": "color_by_default",
    "fieldtype": "Select",
    "label": "Colour the Map By",
-   "options": "Fill\nStock Value\nSafety\nTraffic\nIdle Stock\nExpiry\nCount Progress\nFree to Sell",
+   "options": "Fill\nStock Value\nSafety\nTraffic\nIdle Stock\nExpiry\nCount Progress\nFree to Sell\nVehicle Status",
    "default": "Fill",
    "depends_on": "eval:doc.enable_color_by",
    "description": "What the map opens with. Used only if that view is enabled."
@@ -448,6 +475,37 @@
    "label": "Count Short Holds as Promised",
    "default": "1",
    "depends_on": "eval:doc.enable_color_by && doc.enable_sellable_view"
+  },
+  {
+   "fieldname": "bins_section",
+   "fieldtype": "Section Break",
+   "label": "Small Bins in 2D"
+  },
+  {
+   "fieldname": "enable_bin_view",
+   "fieldtype": "Check",
+   "label": "Enable the Bins View",
+   "default": "0",
+   "description": "A third way to see the 2D map: each rack from the front, one readable box per bin. For small parts."
+  },
+  {
+   "fieldname": "column_break_bins",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "bin_view_shows",
+   "fieldtype": "Select",
+   "label": "Each Bin Shows",
+   "options": "Item Code\nItem Name\nQuantity",
+   "default": "Item Code",
+   "depends_on": "enable_bin_view"
+  },
+  {
+   "fieldname": "bin_view_first",
+   "fieldtype": "Check",
+   "label": "Open 2D with It",
+   "default": "0",
+   "depends_on": "enable_bin_view"
   },
   {
    "fieldname": "health_section",
@@ -795,6 +853,69 @@
    "description": "Shows the drawing of a floor under its racks. Upload it on the Warehouse of the floor."
   },
   {
+   "fieldname": "returns_section",
+   "fieldtype": "Section Break",
+   "label": "Returns and Couriers"
+  },
+  {
+   "fieldname": "enable_returns",
+   "fieldtype": "Check",
+   "label": "Enable Returns by Scan",
+   "default": "0",
+   "description": "WMS Scan takes back what a customer returns, against the Delivery Note it left with."
+  },
+  {
+   "fieldname": "returns_level",
+   "fieldtype": "Link",
+   "label": "Returned Goods Go To",
+   "options": "Warehouse",
+   "depends_on": "enable_returns",
+   "description": "Used when no level is scanned."
+  },
+  {
+   "fieldname": "returns_damaged_level",
+   "fieldtype": "Link",
+   "label": "Damaged Returns Go To",
+   "options": "Warehouse",
+   "depends_on": "enable_returns",
+   "description": "A place nobody picks from, for example one with Is Rejected Warehouse ticked."
+  },
+  {
+   "fieldname": "return_reasons",
+   "fieldtype": "Small Text",
+   "label": "Reasons",
+   "depends_on": "enable_returns",
+   "default": "Damaged\nWrong item\nNot wanted\nCould not be delivered",
+   "description": "One per line."
+  },
+  {
+   "fieldname": "column_break_returns",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_courier_labels",
+   "fieldtype": "Check",
+   "label": "Enable Courier Labels",
+   "default": "0",
+   "description": "WMS Scan prints a label for each box, and records when the courier takes it. Add your couriers in the Courier list."
+  },
+  {
+   "fieldname": "courier_label_width",
+   "fieldtype": "Float",
+   "label": "Label Width (mm)",
+   "depends_on": "enable_courier_labels",
+   "default": "100",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "courier_label_height",
+   "fieldtype": "Float",
+   "label": "Label Height (mm)",
+   "depends_on": "enable_courier_labels",
+   "default": "150",
+   "non_negative": 1
+  },
+  {
    "fieldname": "docks_section",
    "fieldtype": "Section Break",
    "label": "Trucks and Docks"
@@ -1120,6 +1241,93 @@
    "depends_on": "enable_bank_report"
   },
   {
+   "fieldname": "yard_section",
+   "fieldtype": "Section Break",
+   "label": "Vehicle Yard"
+  },
+  {
+   "fieldname": "enable_vehicle_yard",
+   "fieldtype": "Check",
+   "label": "Enable the Vehicle Yard",
+   "default": "0",
+   "description": "For vehicles kept as serial numbers, one per bay: status, registration and key on the map, in WMS Scan and in the Vehicles in the Yard report."
+  },
+  {
+   "fieldname": "column_break_yard",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "yard_statuses",
+   "fieldtype": "Small Text",
+   "label": "Statuses",
+   "depends_on": "enable_vehicle_yard",
+   "default": "Arrived\nIn check\nReady\nSold\nOn hold",
+   "description": "One per line. The first one is given at the gate. The map colours them in this order."
+  },
+  {
+   "fieldname": "yard_long_days",
+   "fieldtype": "Int",
+   "label": "Too Long After (days)",
+   "depends_on": "enable_vehicle_yard",
+   "default": "60",
+   "non_negative": 1,
+   "description": "Shown in red from then on. 0: never."
+  },
+  {
+   "fieldname": "audit_section",
+   "fieldtype": "Section Break",
+   "label": "Audit Trail and Validation",
+   "description": "Only a System Manager may change this section."
+  },
+  {
+   "fieldname": "enable_audit_trail",
+   "fieldtype": "Check",
+   "label": "Enable the Audit Trail",
+   "default": "0",
+   "description": "Records who did what to stock, counts, batches, places and these settings, in a chain that shows when an entry was changed or removed. See the Audit Trail report."
+  },
+  {
+   "fieldname": "sign_cancel",
+   "fieldtype": "Check",
+   "label": "Cancelling a Stock Document Needs a Signature",
+   "default": "0",
+   "depends_on": "enable_audit_trail",
+   "description": "The reason, and the password of the user again."
+  },
+  {
+   "fieldname": "sign_counts",
+   "fieldtype": "Check",
+   "label": "Approving a Count Needs a Signature",
+   "default": "0",
+   "depends_on": "enable_audit_trail"
+  },
+  {
+   "fieldname": "sign_release",
+   "fieldtype": "Check",
+   "label": "Releasing from Quarantine Needs a Signature",
+   "default": "0",
+   "depends_on": "eval:doc.enable_audit_trail && doc.enable_quarantine"
+  },
+  {
+   "fieldname": "column_break_audit",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_validation",
+   "fieldtype": "Check",
+   "label": "Enable Validation Runs",
+   "default": "0",
+   "depends_on": "enable_audit_trail",
+   "description": "Tests this site, by itself and by hand, and keeps a signed record of the results (Validation Run)."
+  },
+  {
+   "fieldname": "validation_tests",
+   "fieldtype": "Small Text",
+   "label": "Tests by Hand",
+   "depends_on": "eval:doc.enable_audit_trail && doc.enable_validation",
+   "description": "One per line: what to do | what must happen. Left empty, a standard list is used."
+  },
+  {
    "fieldname": "replenishment_section",
    "fieldtype": "Section Break",
    "label": "Replenishment"
@@ -1386,7 +1594,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-25 16:00:00.000000",
+ "modified": "2026-12-26 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",

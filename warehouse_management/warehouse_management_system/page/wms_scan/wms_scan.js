@@ -1,4 +1,4 @@
-/* WMS Scan: put away, move totes, refill, pick, sort, pack, count, look up history, report a problem and open the map by
+/* WMS Scan: put away, move totes, refill, pick, sort, pack, hand over to couriers, take back returns, count, look up history, report a problem and open the map by
    scanning; with a practice mode on demo stock. Works with a hardware scanner (types the code and
    presses Enter) or the phone camera (the scan icon in the input). All the rules run on the server. */
 frappe.pages["wms-scan"].on_page_load = function (wrapper) {
@@ -20,6 +20,9 @@ const TASKS_API = "warehouse_management.api.tasks.";
 const PRODUCTION_API = "warehouse_management.api.production.";
 const TOOLS_API = "warehouse_management.api.tools.";
 const OFFLINE_API = "warehouse_management.api.offline.";
+const RETURNS_API = "warehouse_management.api.returns.";
+const COURIERS_API = "warehouse_management.api.couriers.";
+const YARD_API = "warehouse_management.api.yard.";
 const PRACTICE_API = "warehouse_management.api.practice.";
 
 class WmsScan {
@@ -376,9 +379,12 @@ class WmsScan {
 			{ value: "pick", label: __("Pick") },
 			...(on.sort ? [{ value: "sort", label: __("Sort") }] : []),
 			{ value: "pack", label: __("Pack") },
+			...(on.couriers ? [{ value: "couriers", label: __("Courier parcels") }] : []),
+			...(on.returns ? [{ value: "returns", label: __("Take back a return") }] : []),
 			{ value: "count", label: __("Count") },
 			...(on.production ? [{ value: "production", label: __("Issue to production") }] : []),
 			...(on.tools ? [{ value: "tools", label: __("Lend or take back") }] : []),
+			...(on.vehicle ? [{ value: "vehicle", label: __("Vehicle") }] : []),
 			...(on.history ? [{ value: "history", label: __("Where did it go?") }] : []),
 			...(on.see ? [{ value: "see", label: __("Show on the map") }] : []),
 			...(on.problem ? [{ value: "problem", label: __("Report a problem") }] : []),
@@ -423,6 +429,9 @@ class WmsScan {
 			expiry: "enable_expiry_view", // said with every batch
 			tasks: "enable_task_queue",
 			tools: "enable_tool_store",
+			returns: "enable_returns",
+			couriers: "enable_courier_labels",
+			vehicle: "enable_vehicle_yard",
 			production: "enable_production_issue",
 			suggest: "enable_count_suggestions", // part of the Count task
 			practice: "enable_practice_mode", // a switch over every task
@@ -571,6 +580,8 @@ class WmsScan {
 			return [__("Practise the other tasks: the demo has no equipment to lend.")];
 		if (this.mode === "production")
 			return [__("Practise the other tasks: the demo has no Work Orders.")];
+		if (["returns", "couriers", "vehicle"].includes(this.mode))
+			return [__("Practise the other tasks: the demo has nothing for this one.")];
 		if (this.mode === "history")
 			return [__("Scan an item to see where it has been."), p.history_item];
 		if (this.mode === "see") return [__("Scan a rack label to see it on the map."), p.level];
@@ -637,6 +648,10 @@ class WmsScan {
 		this.loans = null; // tools: what is out
 		this.back = null; // tools: the one that waits for its level
 		this.material = null; // production: what the Work Order still needs
+		this.shipped = null; // returns: the delivery the goods left with
+		this.damaged = false; // returns: what is scanned next goes to the damaged goods
+		this.parcels = null; // couriers: the boxes of one delivery, or everything that waits
+		this.vehicle = null; // vehicle: the scanned one
 		this.history = null; // history: the story of the last scan
 	}
 
@@ -667,6 +682,11 @@ class WmsScan {
 		} else if (mode === "production") {
 			this.page.set_primary_action(__("Issue"), () => this.post_material());
 			this.load_material();
+		} else if (mode === "returns") {
+			this.page.set_primary_action(__("Book In"), () => this.post_return());
+		} else if (mode === "couriers") {
+			this.page.set_primary_action(__("All Waiting"), () => this.load_parcels());
+			this.load_parcels();
 		} else if (mode === "putaway") {
 			this.page.set_primary_action(__("Post"), () => this.post_putaway());
 		} else if (mode === "pick") {
@@ -788,7 +808,7 @@ class WmsScan {
 				const code = this.queue.shift();
 				const r = this.practice
 					? await frappe.call({ method: PRACTICE_API + "resolve", args: { code } })
-					: await this.call("resolve", { code });
+					: await this.look_up(code);
 				this.failed = false;
 				this.say_expiry(r.message);
 				await this["on_" + this.mode](r.message);
@@ -966,6 +986,363 @@ class WmsScan {
 		const r = await frappe.call({ method: TOOLS_API + "get_loans" });
 		this.loans = r.message;
 		this.render();
+	}
+
+	// three tasks know codes of their own: a delivery, a courier's number, a registration
+	look_up(code) {
+		if (this.mode === "returns")
+			return this.shipped
+				? frappe.call({
+						method: RETURNS_API + "check",
+						args: { code, delivery_note: this.shipped.name },
+				  })
+				: frappe.call({ method: RETURNS_API + "find", args: { code } });
+		if (this.mode === "couriers")
+			return frappe.call({ method: COURIERS_API + "find", args: { code } });
+		if (this.mode === "vehicle")
+			return frappe.call({ method: YARD_API + "find", args: { code } });
+		return this.call("resolve", { code });
+	}
+
+	// ── returns: against the delivery the goods left with (api/returns.py) ──
+	on_returns(s) {
+		if (this.practice) return this.fail(this.next_step()[0]);
+		if (!this.shipped) {
+			this.shipped = s;
+			this.at = s.level ? { code: s.level, label: s.level } : null;
+			return;
+		}
+		if (s.kind === "location") {
+			this.at = s;
+			return;
+		}
+		if (!["item", "serial", "batch"].includes(s.kind))
+			return this.fail(__("Scan what came back, or the level it goes to."));
+		if (s.has_serial_no && !s.serial_no) return this.fail(__("Scan the serial no."));
+		if (s.has_batch_no && !s.batch_no && !s.serial_no) return this.fail(__("Scan the batch."));
+		if (s.serial_no && this.lines.some((l) => l.serial_no === s.serial_no))
+			return this.fail(__("{0} is scanned already.", [s.serial_no]));
+		if (!this.damaged && !this.at) return this.fail(__("Scan the level it goes to first."));
+		const qty = s.serial_no ? 1 : flt(this.qty.get_value()) || 1;
+		const sum = (list, key) => list.reduce((n, r) => n + r[key], 0);
+		const same = (r) => r.item_code === s.item_code;
+		const left = sum(this.shipped.rows.filter(same), "left");
+		if (sum(this.lines.filter(same), "qty") + qty > left)
+			return this.fail(__("Only {0} of {1} can still come back.", [left, s.item_code]));
+		this.lines.push({
+			item_code: s.item_code,
+			qty,
+			uom: s.uom,
+			serial_no: s.serial_no,
+			batch_no: s.batch_no,
+			damaged: this.damaged ? 1 : 0,
+			target: this.damaged ? null : this.at.code,
+			target_label: this.damaged ? this.shipped.damaged_level : this.at.label,
+		});
+		this.qty.set_value(1);
+	}
+
+	post_return() {
+		if (!this.shipped || !this.lines.length)
+			return this.fail(__("Scan the delivery, then what came back."));
+		frappe.prompt(
+			{
+				fieldname: "reason",
+				fieldtype: "Select",
+				label: __("Why did it come back?"),
+				options: this.shipped.reasons,
+				reqd: 1,
+			},
+			async ({ reason }) => {
+				const r = await frappe.call({
+					method: RETURNS_API + "post",
+					args: { delivery_note: this.shipped.name, lines: this.lines, reason },
+					freeze: true,
+				});
+				frappe.show_alert({
+					message: __("Booked in: {0}", [
+						frappe.utils.get_form_link("Delivery Note", r.message, true),
+					]),
+					indicator: "green",
+				});
+				this.set_mode("returns");
+				this.focus();
+			},
+			__("Book In"),
+			__("Book In")
+		);
+	}
+
+	render_returns(esc) {
+		const s = this.shipped;
+		if (!s) return [__("Scan the delivery: its number, the courier label or a serial no"), ""];
+		const button = (attr, text) =>
+			`<button class="btn btn-xs btn-default" ${attr}>${text}</button>`;
+		const place = this.damaged ? s.damaged_level : this.at && this.at.label;
+		const prompt = `${__("{0} for {1}", [
+			`<b>${esc(s.name)}</b>`,
+			esc(s.customer_name || s.customer),
+		])}<br>${
+			place
+				? __("Scan what came back: it goes to {0}", [`<b>${esc(place)}</b>`])
+				: __("Scan the level the goods go to")
+		} ${this.damaged ? `<b class="text-danger">${__("DAMAGED")}</b>` : ""}<br>
+			${s.damaged_level ? button("data-damaged", this.damaged ? __("Good again") : __("Damaged")) : ""}
+			${button("data-other", __("Another Delivery"))}`;
+		const lines = this.lines.map(
+			(l, i) => `<div class="wms-row"><div><b>${esc(l.item_code)}</b> × ${l.qty} ${esc(
+				l.uom || ""
+			)}
+				<span class="text-muted">${esc(l.serial_no || l.batch_no || "")}</span>
+				<div class="${l.damaged ? "text-danger" : "text-muted"}">→ ${esc(l.target_label)}</div></div>
+				<button class="btn btn-xs btn-default" data-remove="${i}">✕</button></div>`
+		);
+		const shipped = s.rows.map(
+			(r) =>
+				`<div class="wms-row ${r.left ? "" : "done"}"><div>${esc(r.item_code)} ${esc(
+					r.item_name || ""
+				)}${
+					r.parts.length
+						? `<div class="text-muted">${__("a set of {0}", [
+								esc(r.parts.join(", ")),
+						  ])}</div>`
+						: ""
+				}</div><div class="wms-count">${__("{0} of {1} left", [
+					r.left,
+					r.qty,
+				])}</div></div>`
+		);
+		return [
+			prompt,
+			lines.join("") + `<p class="text-muted">${__("Shipped")}</p>` + shipped.join(""),
+		];
+	}
+
+	// ── courier parcels (api/couriers.py) ──────────────
+	async load_parcels(delivery_note) {
+		if (this.practice) return;
+		const r = await frappe.call(
+			delivery_note
+				? { method: COURIERS_API + "get_boxes", args: { delivery_note } }
+				: { method: COURIERS_API + "waiting" }
+		);
+		if (this.mode !== "couriers") return;
+		this.parcels = delivery_note ? r.message : { waiting: r.message };
+		this.render();
+		this.focus();
+	}
+
+	async on_couriers(s) {
+		if (this.practice) return this.fail(this.next_step()[0]);
+		if (s.kind === "note") return this.load_parcels(s.name);
+		const { message } = await frappe.call({
+			method: COURIERS_API + "hand_over",
+			args: { parcel: s.name },
+		});
+		frappe.show_alert({
+			message: __("{0} went with {1}. {2} still wait.", [
+				message.tracking_no,
+				message.courier,
+				message.left,
+			]),
+			indicator: "green",
+		});
+		await this.load_parcels();
+	}
+
+	label_box(box) {
+		const { name, couriers, total } = this.parcels;
+		if (!couriers.length)
+			return frappe.msgprint(__("Add your couriers in the Courier list first."));
+		frappe.prompt(
+			[
+				{
+					fieldname: "courier",
+					fieldtype: "Select",
+					label: __("Courier"),
+					options: couriers,
+					default: this.courier || couriers[0],
+					reqd: 1,
+				},
+				{
+					fieldname: "tracking_no",
+					fieldtype: "Data",
+					label: __("Tracking No"),
+					description: __(
+						"Scan the courier's sticker. Empty: the next number of their list."
+					),
+				},
+				{
+					fieldname: "weight",
+					fieldtype: "Float",
+					label: __("Weight (kg)"),
+					default: box.weight,
+				},
+				{
+					fieldname: "cash",
+					fieldtype: "Float",
+					label: __("Cash on Delivery"),
+					description: __("0: paid already. The whole delivery is {0}.", [total]),
+				},
+			],
+			async (values) => {
+				this.courier = values.courier;
+				const r = await frappe.call({
+					method: COURIERS_API + "make_parcel",
+					args: { delivery_note: name, packing_slip: box.slip, ...values },
+					freeze: true,
+				});
+				this.print_parcel(r.message);
+				this.load_parcels(name);
+			},
+			__("Label for Box {0}", [box.no]),
+			__("Print Label")
+		);
+	}
+
+	print_parcel(name) {
+		frappe.utils.print("Courier Parcel", name, "WMS Courier Label");
+	}
+
+	render_couriers(esc) {
+		const p = this.parcels;
+		if (!p) return [__("Scan a delivery"), ""];
+		if (p.waiting)
+			return [
+				p.waiting.length
+					? __(
+							"{0} wait for the courier: scan each label as it goes, or scan a delivery",
+							[p.waiting.length]
+					  )
+					: __("Nothing waits. Scan a delivery to label its boxes"),
+				p.waiting
+					.map(
+						(w) => `<div class="wms-row"><div><b>${esc(w.tracking_no)}</b> ${esc(
+							w.courier
+						)}
+						<div class="text-muted">${esc(w.customer_name || "")} · ${esc(w.delivery_note)}</div></div>
+						<div class="wms-count">${w.box_no} / ${w.boxes}
+						<button class="btn btn-xs btn-default" data-print="${esc(w.name)}">${__(
+							"Print"
+						)}</button></div></div>`
+					)
+					.join(""),
+			];
+		const prompt = `${__("{0} for {1}", [`<b>${esc(p.name)}</b>`, esc(p.customer || "")])}${
+			p.shipped ? "" : `<br>${__("Submit the Delivery Note before the courier takes it")}`
+		}`;
+		return [
+			prompt,
+			p.boxes
+				.map(
+					(b, i) => `<div class="wms-row ${
+						b.parcel && b.parcel.status !== "Ready" ? "done" : ""
+					}"><div><b>${__("Box {0}", [b.no])}</b>
+					<div class="text-muted">${
+						b.parcel
+							? `${esc(b.parcel.tracking_no)} · ${esc(b.parcel.courier)} · ${__(
+									b.parcel.status
+							  )}`
+							: __("no label yet")
+					}</div></div>${
+						b.parcel
+							? `<button class="btn btn-sm btn-default" data-print="${esc(
+									b.parcel.name
+							  )}">${__("Print")}</button>`
+							: `<button class="btn btn-sm btn-primary" data-label="${i}">${__(
+									"Make Label"
+							  )}</button>`
+					}</div>`
+				)
+				.join(""),
+		];
+	}
+
+	// ── a yard of vehicles (api/yard.py) ───────────────
+	async on_vehicle(s) {
+		if (this.practice) return this.fail(this.next_step()[0]);
+		if (s.kind === "vehicle") {
+			this.vehicle = s;
+			return;
+		}
+		if (!this.vehicle) return this.fail(__("Scan the vehicle first, then its new bay."));
+		await frappe.call({
+			method: YARD_API + "move",
+			args: { serial_no: this.vehicle.serial_no, bay: s.code },
+		});
+		frappe.show_alert({
+			message: __("{0} stands at {1}", [this.vehicle.serial_no, s.label]),
+			indicator: "green",
+		});
+		this.vehicle = null;
+	}
+
+	edit_vehicle() {
+		const v = this.vehicle;
+		const field = (fieldname, fieldtype, label, more) => ({
+			fieldname,
+			fieldtype,
+			label,
+			default: v[fieldname],
+			...more,
+		});
+		frappe.prompt(
+			[
+				field("status", "Select", __("Status"), { options: ["", ...v.statuses] }),
+				field("registration_no", "Data", __("Registration")),
+				field("key_place", "Data", __("Key Hangs At")),
+				field("odometer", "Int", __("Odometer")),
+				field("belongs_to", "Link", __("Belongs To"), { options: "Customer" }),
+				field("note", "Small Text", __("Note")),
+			],
+			async (values) => {
+				const all = [
+					"status",
+					"registration_no",
+					"key_place",
+					"odometer",
+					"belongs_to",
+					"note",
+				];
+				const r = await frappe.call({
+					method: YARD_API + "set_vehicle",
+					args: {
+						serial_no: v.serial_no,
+						// an emptied field is left out of `values`
+						values: Object.fromEntries(all.map((f) => [f, values[f] || null])),
+					},
+				});
+				this.vehicle = r.message;
+				this.render();
+				this.focus();
+			},
+			v.serial_no,
+			__("Save")
+		);
+	}
+
+	render_vehicle(esc) {
+		const v = this.vehicle;
+		if (!v) return [__("Scan a vehicle: its serial no (VIN) or registration"), ""];
+		const facts = [
+			[__("Status"), v.status],
+			[__("Registration"), v.registration_no],
+			[__("Key"), v.key_place],
+			[__("Odometer"), v.odometer],
+			[__("Belongs To"), v.belongs_to],
+			[__("Note"), v.note],
+		].filter(([, value]) => value);
+		const late = v.long && v.days > v.long;
+		return [
+			__("{0}: scan a bay to move it there", [`<b>${esc(v.serial_no)}</b>`]),
+			`<div class="wms-row"><div><b>${esc(v.item_name || v.item_code)}</b>
+				<div>${esc(v.place.join(" › "))}</div>
+				${facts.map(([k, x]) => `<div class="text-muted">${k}: ${esc(String(x))}</div>`).join("")}</div>
+				<div class="wms-count ${late ? "text-danger" : ""}">${
+				v.days === null ? "" : __("{0} days", [v.days])
+			}</div></div>
+			<button class="btn btn-sm btn-default" data-vehicle>${__("Change")}</button>`,
+		];
 	}
 
 	async on_tools(s) {
@@ -1718,6 +2095,8 @@ class WmsScan {
 			[prompt, list] = this.render_tools(esc);
 		} else if (this.mode === "production") {
 			[prompt, list] = this.render_production(esc);
+		} else if (["returns", "couriers", "vehicle"].includes(this.mode)) {
+			[prompt, list] = this["render_" + this.mode](esc);
 		} else if (this.mode === "putaway") {
 			prompt = this.item
 				? __("{0}: scan where it goes", [`<b>${esc(this.item.item_code)}</b>`]) +
@@ -1845,7 +2224,28 @@ class WmsScan {
 		this.render_practice(esc);
 		this.$body
 			.find(".wms-qty")
-			.toggle(!["move", "history", "see", "problem", "tasks", "tools"].includes(this.mode));
+			.toggle(
+				![
+					"move",
+					"history",
+					"see",
+					"problem",
+					"tasks",
+					"tools",
+					"couriers",
+					"vehicle",
+				].includes(this.mode)
+			);
+		const $prompt = this.$body.find(".wms-prompt");
+		$prompt.find("[data-damaged]").on("click", () => {
+			this.damaged = !this.damaged;
+			this.render();
+			this.focus();
+		});
+		$prompt.find("[data-other]").on("click", () => {
+			this.set_mode("returns");
+			this.focus();
+		});
 		const $list = this.$body.find(".wms-list").html(list);
 		const task = (e, key) => this.todo.rows[+$(e.currentTarget).attr(key)];
 		$list.find("[data-start]").on("click", (e) => this.start_task(task(e, "data-start")));
@@ -1857,6 +2257,15 @@ class WmsScan {
 		$list
 			.find("[data-count]")
 			.on("click", (e) => this.start_count($(e.currentTarget).attr("data-count")));
+		$list
+			.find("[data-label]")
+			.on("click", (e) =>
+				this.label_box(this.parcels.boxes[+$(e.currentTarget).attr("data-label")])
+			);
+		$list
+			.find("[data-print]")
+			.on("click", (e) => this.print_parcel($(e.currentTarget).attr("data-print")));
+		$list.find("[data-vehicle]").on("click", () => this.edit_vehicle());
 		$list.find("[data-older]").on("click", async () => {
 			await this.on_history(this.history, this.history.limit * 2);
 			this.render();
