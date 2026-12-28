@@ -16,6 +16,7 @@ from warehouse_management.api.insights import (
 )
 from warehouse_management.api.problems import get_problems
 from warehouse_management.api.refill import get_refills
+from warehouse_management.api.shop import sales_look, till_places
 from warehouse_management.api.warehouse_3d import _floor_bounds, _require_view_permission
 from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import settings_for
 
@@ -73,6 +74,12 @@ def get_wall(floor: str, since: str | None = None, alerts: int = 0):
 		"moves_today": sum(movements(level_of, 0).values()),
 		"picks": _picks(level_of),
 	}
+	if place := till_places(list(found), "enable_live_sales"):
+		start = since or str(add_to_date(now, minutes=-RECENT))
+		out["sales"] = sales_look(place, start, floor)
+		out["moves"] = sorted(out["moves"] + out["sales"].pop("moves"), key=lambda r: r["at"], reverse=True)[
+			:MOVES
+		]
 	if cint(alerts):
 		out["alerts"] = _alerts(floor, found, level_of)
 	return out

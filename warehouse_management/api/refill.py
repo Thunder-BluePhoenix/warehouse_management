@@ -10,6 +10,7 @@ from frappe.utils import cint, flt, getdate, now_datetime, nowdate
 
 from warehouse_management.api.insights import _where_enabled
 from warehouse_management.api.scan import _target_warehouse, post_transfer
+from warehouse_management.api.shop import settle, till_places, work_out
 from warehouse_management.api.warehouse_3d import (
 	_floor_bounds,
 	_locate,
@@ -17,6 +18,7 @@ from warehouse_management.api.warehouse_3d import (
 	_require_view_permission,
 	totes_at,
 )
+from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import settings_names
 from warehouse_management.warehouse_rules import location_of
 
 
@@ -121,9 +123,32 @@ def _building_of(levels):
 	)
 
 
+def reachable(targets, sources):
+	"""A test (target, source): may the target level be refilled from the source? Yes within one building, and from what
+	is under Refill From of the WMS Settings the target follows (a shop that is filled from the main warehouse)."""
+	building = _building_of({*targets, *sources})
+	extra = {
+		t: frappe.get_cached_doc("WMS Settings", ws).get("refill_from")
+		for t, ws in settings_names(targets).items()
+		if ws
+	}
+	under = {}
+	for place in {p for p in extra.values() if p}:
+		b = _floor_bounds(place)
+		under[place] = set(
+			frappe.get_all(
+				"Warehouse",
+				{"name": ["in", list(sources) or [""]], "lft": [">=", b.lft], "rgt": ["<=", b.rgt]},
+				pluck="name",
+			)
+		)
+	return lambda t, s: building.get(t) == building.get(s) or s in under.get(extra.get(t), ())
+
+
 def _plan(rules):
-	"""(moves, short): what to carry where. The emptiest level is served first; stock comes from the same building,
-	first the batch that expires first, then the same floor, then the smallest remainder (it frees a location)."""
+	"""(moves, short): what to carry where. The emptiest level is served first; stock comes from the same building (or
+	from Refill From), first the batch that expires first, then the nearest: the same floor, the same building, elsewhere;
+	then the smallest remainder (it frees a location)."""
 	stock = _stock({r.item_code for r in rules})
 	faces = {
 		(r.item_code, r.warehouse)
@@ -132,6 +157,10 @@ def _plan(rules):
 	have = {}
 	for b in stock:
 		have[b.item_code, b.level] = have.get((b.item_code, b.level), 0) + b.have
+	for shelf in work_out(
+		{r.item_code for r in rules}
+	):  # in a shop the stock is not on the shelf's own warehouse
+		have[shelf.item_code, shelf.warehouse] = shelf.qty
 	due = []
 	for r in rules:
 		r.have = max(have.get((r.item_code, r.warehouse), 0), 0)
@@ -154,15 +183,19 @@ def _plan(rules):
 	_add_batches([b for bs in sources.values() for b in bs if b.has_batch_no])
 	levels = {r.warehouse for r in due} | {b.level for bs in sources.values() for b in bs}
 	building, where = _building_of(levels), _locate(list(levels))
+	near = reachable({r.warehouse for r in due}, {b.level for bs in sources.values() for b in bs})
 
 	moves, short = [], []
 	for r in due:
 		need = flt(r.max_qty) - r.have
 		options = []
 		for b in sources.get(r.item_code, []):
-			if b.company != r.company or building.get(b.level) != building.get(r.warehouse):
+			if b.company != r.company or not near(r.warehouse, b.level):
 				continue
-			far = where[b.level]["floor"] != where[r.warehouse]["floor"]
+			far = (
+				building.get(b.level) != building.get(r.warehouse),
+				where[b.level]["floor"] != where[r.warehouse]["floor"],
+			)
 			lots = b.batches if b.has_batch_no else [frappe._dict(name=None, expiry=None, free=b.free)]
 			for lot in lots:
 				options.append(((getdate(lot.expiry or "9999-12-31"), far, b.free, b.warehouse), b, lot))
@@ -313,9 +346,15 @@ def refill(
 	if qty <= 0:
 		frappe.throw(_("Qty must be greater than 0."))
 
+	# in a shop the goods go to the warehouse the till sells from, and the shelf gets its share of it
+	place = till_places([level]).get(level)
 	stock = [b for b in _stock({item_code}) if b.company == company]
 	here = next((b for b in stock if b.warehouse == source), None)
-	if not here or location_of(source) == level:
+	if (
+		not here
+		or location_of(source) == level
+		or not reachable({level}, {location_of(source)})(level, location_of(source))
+	):
 		frappe.throw(_("{0} cannot be taken from {1}.").format(frappe.bold(item_code), frappe.bold(source)))
 	if qty > here.free:
 		frappe.throw(
@@ -333,7 +372,10 @@ def refill(
 		for_update=True,
 	)
 	taken = sum(flt(b.actual_qty) - b.have for b in stock if b.level == level)
-	room = flt(rule.max_qty) - (sum(flt(b.actual_qty) for b in now) - taken)
+	have = sum(flt(b.actual_qty) for b in now) - taken
+	if place:
+		have = next(r.qty for r in work_out({item_code}, lock=True) if r.warehouse == level)
+	room = flt(rule.max_qty) - have
 	if qty > room:
 		frappe.throw(
 			_("{0} has room for {1} {2} more. Refresh the list; it may have been refilled already.").format(
@@ -348,7 +390,9 @@ def refill(
 		"serial_no": "\n".join(serials),
 		"batch_no": batch_no,
 	}
-	entry = post_transfer(source, [line], _("Refill (WMS Scan)"))
+	entry = post_transfer(source, [line], _("Refill (WMS Scan)"), to=place)
+	if place:
+		settle(item_code, lambda r: {"qty": have + qty} if r.warehouse == level else None)
 	# one trip can lift the level above its minimum: keep it on the list until it is full
 	frappe.db.set_value("Refill Rule", rule.name, "refilling", cint(qty < room), update_modified=False)
 	return {"stock_entry": entry, "level": level, "qty": qty}

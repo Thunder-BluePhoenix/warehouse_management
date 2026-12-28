@@ -71,16 +71,19 @@ const PANELS = {
   replay:{label:'🕰 Warehouse replay', api:'replay.get_day', slide:'days_back'},
   fit:{label:'📐 Will it fit?', api:'fit.get_fit', ask:[['purchase_order','Purchase Order',{}], ['item_code','or an item',{}], ['qty','Quantity',{type:'number', step:'any', min:0}]]},
   docks:{label:'🚚 Dock appointments', api:'docks.get_appointments'},
+  gaps:{label:'🛍 Missing from the shelves', api:'shop.get_gaps'},
+  sizes:{label:'👕 Size grid', api:'shop.get_sizes'},
 };
 const LISTS = {...Object.fromEntries(Object.entries(PANELS).map(([k,p])=>[k, p.label.slice(p.label.indexOf(' ')+1)])), problems:'Open problems', owners:'Zone owners', spots:'Find the best spot', bookings:'Booked levels', tidy:'Tidy-up plan'};
+const fillHex = lv => lv.shelf ? shelfHex(lv) : FCH(lvFill(lv));  // on a shop's shelf full is good, in a rack it is not
 function lvPaint(lv) {  // {on: coloured at all, hex}
-  if (byFill()) return {on:lvHasStock(lv), hex:FCH(lvFill(lv))};
+  if (byFill()) return {on:!!lv.shelf || lvHasStock(lv), hex:fillHex(lv)};
   const c = store.colors[lv.wh];
   return {on:!!c || lvHasStock(lv), hex:(c && store.legend[c[0]] || {}).color || NOCAP_H};
 }
 function lvColInt(lv) {  // the same for 3D
   const p = lvPaint(lv);
-  return !p.on ? (store.isDark ? 0x101827 : 0xe8edf5) : byFill() ? FC(lvFill(lv)) : hexInt(p.hex);
+  return !p.on ? (store.isDark ? 0x101827 : 0xe8edf5) : byFill() && !lv.shelf ? FC(lvFill(lv)) : hexInt(p.hex);
 }
 const toteIt = t => ({tote:t, c:'🧺 '+t, n:'Tote'});  // a whole tote, dragged as an item is
 function lvNote(lv) { const c = !byFill() && store.colors[lv.wh]; return c ? c[1] : ''; }  // e.g. its value
@@ -101,7 +104,8 @@ function curWs() {  // the WMS Settings of what is open
   return (root && root.ws) || store.defaultWs;
 }
 function legendItems() {
-  return byFill() ? Object.entries(TONE_CLR).map(([t,c])=>({color:c, label:TONE_NAME[t]}))
+  const shelf=store.slots.some(s=>s.levels.some(v=>v.shelf)), rack=store.slots.some(s=>s.levels.some(v=>!v.shelf));
+  return byFill() ? [...(rack||!shelf ? Object.entries(TONE_CLR).map(([t,c])=>({color:c, label:TONE_NAME[t]})) : []), ...(shelf ? SHELF_CLR.map(([color,label])=>({color,label})) : [])]
     : [...store.legend, {color:NOCAP_H, label:'No data'}];
 }
 function hasStock(sl) { return sl.levels.some(lvHasStock); }
@@ -176,7 +180,7 @@ function prof(ws) { return store.profiles[ws || store.ws || store.defaultWs] || 
 // `ws`: the WMS Settings of the warehouse being named, when it is not the selected floor.
 function L(role, plural, ws) {
   const s = (prof(ws).labels || {})[role] || role;
-  return plural ? (/[^aeiou]y$/i.test(s) ? s.slice(0, -1) + 'ies' : s + 's') : s;
+  return plural ? (/[^aeiou]y$/i.test(s) ? s.slice(0, -1) + 'ies' : /lf$/i.test(s) ? s.slice(0, -1) + 'ves' : s + 's') : s;
 }
 function l(role, plural, ws) { return L(role, plural, ws).toLowerCase(); }
 function shortWh(wh) { return (wh||'').replace(/\s*-\s*[A-Z0-9]{1,8}$/,''); }
@@ -217,6 +221,7 @@ const CSS = `
 #wt-desk-link:hover{background:rgba(255,255,255,.16)}
 #wt-app.light #wt-desk-link{border-color:rgba(0,0,0,.12);background:rgba(0,0,0,.05)}
 @media(max-width:600px){
+  #wt-app{--wt-sbw:0px}
   #wt-top{left:0;flex-wrap:wrap;padding:6px 8px;gap:5px;background:var(--wt-bg);border-bottom:1px solid var(--wt-border)}
   #wt-brand{display:none}
   .wt-sep{display:none}
@@ -292,6 +297,16 @@ button.wt-own{cursor:pointer}button.wt-own:hover{border-color:var(--wt-accent)}
 .wt-own.none{border-style:dashed}
 .wt-own-bad i{font-style:normal;font-size:10px;font-weight:700;color:#fff;background:#b45309;border-radius:4px;padding:1px 6px;margin:2px 4px 0 0;display:inline-block}
 .wt-own-ok{font-size:10px;color:#22c55e;font-weight:700}
+.wt-stack-btn{background:rgba(20,184,166,.14)!important;color:#0d9488!important;border:1px solid rgba(20,184,166,.45)!important;border-radius:6px;height:26px;padding:0 10px}
+#wt-app.dark .wt-stack-btn{color:#5eead4!important}.wt-stack-btn.on{background:#0d9488!important;color:#fff!important}
+#wt-live{position:absolute;top:92px;left:calc(var(--wt-sbw) + (100% - var(--wt-sbw)) / 2);transform:translateX(-50%);z-index:9;display:flex;align-items:center;gap:10px;max-width:calc(100% - var(--wt-sbw) - 24px);padding:6px 14px;border-radius:99px;background:var(--wt-bg2);border:1px solid var(--wt-border);color:var(--wt-text);font-size:12px;box-shadow:0 4px 18px rgba(0,0,0,.18);white-space:nowrap;overflow:hidden}
+.wt-live-dot{width:8px;height:8px;border-radius:50%;background:#ef4444;animation:wt-pulse 1.4s infinite}.wt-live-n{font-weight:700}
+.wt-live-last{color:var(--wt-text2);overflow:hidden;text-overflow:ellipsis;animation:wt-sold .6s}@keyframes wt-sold{from{opacity:0;transform:translateY(8px)}}
+@media (prefers-reduced-motion:reduce){.wt-live-dot,.wt-live-last{animation:none}}
+@media (max-width:600px){#wt-live{top:auto;bottom:118px;font-size:11px;padding:5px 11px;gap:7px}}
+.wt-sizes{width:100%;border-collapse:separate;border-spacing:3px;font-size:11px;margin-top:4px}.wt-sizes th{font-weight:600;color:var(--wt-text2);text-align:left}.wt-sizes thead th{text-align:center}
+.wt-sizes button{width:100%;min-width:30px;padding:5px 2px;border-radius:5px;border:1px solid rgba(34,197,94,.5);background:rgba(34,197,94,.16);color:var(--wt-text);font:inherit;font-weight:700;cursor:pointer}
+.wt-sizes i{font-style:normal;font-weight:400;opacity:.7}.wt-sizes button.gone{background:#dc2626;border-color:#dc2626;color:#fff}.wt-sizes button.out{background:transparent;border-color:var(--wt-border);opacity:.6}
 #wt-app.wall{--wt-sbw:0px;cursor:default}
 #wt-app.wall #wt-sb,#wt-app.wall #wt-top,#wt-app.wall #wt-bot,#wt-app.wall #wt-dp,#wt-app.wall .wt-g-nav,#wt-app.wall #wt-tt{display:none}
 #wt-wall{position:absolute;inset:0;z-index:25;pointer-events:none;color:var(--wt-text);font-size:clamp(12px,1.05vw,24px)}
@@ -932,6 +947,8 @@ const store = reactive({
   listOpen: null,    // the list over the map, one of LISTS
   wall: null,        // the live wall screen: {floors, at, title, moves, alerts, picks, moves_today, error}
   profiles: {},      // every WMS Settings by name: {labels, bay_fill, views, view_default, health, moves, problems, …}
+  stack: null,       // floors one above the other: null until somebody chooses, then true or false
+  live: null,        // today's sales of what is open: {count, amount, moves, since} (api/shop.py)
   colorBy: null, legend: [], colors: {},  // Colour by; null until the first floor picks its settings' default
   defaultWs: null,   // the default WMS Settings
   ws: null,          // the WMS Settings the selected floor follows
@@ -1000,6 +1017,7 @@ class ThreeEngine {
     this.meshMap = {};
     this.theta=.65; this.phi=.78; this.radius=28; this.panX=0; this.panZ=0;
     this.tT=.65; this.tP=.78; this.tR=28; this.tPX=0; this.tPZ=0;
+    this.panY=0; this.tPY=0;  // the height looked at: the middle of stacked floors
     this.drag=false; this.rDrag=false; this.lx=0; this.ly=0;
     this.hovKey=null;
     this._animRunning=false;
@@ -1080,8 +1098,10 @@ class ThreeEngine {
       this.radius +=(this.tR -this.radius)*.08;
       this.panX   +=(this.tPX-this.panX)  *.08;
       this.panZ   +=(this.tPZ-this.panZ)  *.08;
+      this.panY   +=(this.tPY-this.panY)  *.08;
       this._updateCamera();
-      if (store.wall) { this.tT+=.0012; this._glow(); }
+      if (store.wall) this.tT+=.0012;
+      this._glow();
       this.ptL.position.x=Math.sin(t*.35)*7;
       this.ptL.position.z=Math.cos(t*.35)*7;
       this.renderer.render(this.scene,this.camera);
@@ -1145,8 +1165,9 @@ class ThreeEngine {
   _clear() {
     // free GPU memory of the previous floor: removing meshes alone leaks their geometries and materials
     this.rootGrp.traverse(o=>{
+      if (o.isInstancedMesh) o.dispose();
       if (o.geometry) o.geometry.dispose();
-      if (o.material) (Array.isArray(o.material)?o.material:[o.material]).forEach(m=>m.dispose());
+      if (o.material) (Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{ if (m.map) m.map.dispose(); m.dispose(); });
     });
     while (this.rootGrp.children.length) this.rootGrp.remove(this.rootGrp.children[0]);
   }
@@ -1160,10 +1181,10 @@ class ThreeEngine {
     }
     this.camera.position.set(
       this.panX+this.radius*Math.sin(this.phi)*Math.sin(this.theta),
-      this.radius*Math.cos(this.phi),
+      this.panY+this.radius*Math.cos(this.phi),
       this.panZ+this.radius*Math.sin(this.phi)*Math.cos(this.theta)
     );
-    this.camera.lookAt(this.panX,0,this.panZ);
+    this.camera.lookAt(this.panX,this.panY,this.panZ);
   }
 
   enterAisleView(aisleZ) {
@@ -1193,11 +1214,11 @@ class ThreeEngine {
     this.fpZ += Math.cos(this.fpYaw) * forward * this.fpSpeed - Math.sin(this.fpYaw) * strafe * this.fpSpeed;
   }
 
-  buildScene(slots) {
+  buildScene(slots, keepCamera=false) {
     const THREE=window.THREE;
     this._clear();
     this.meshMap={}; this.blockMap={}; this._tgt=this.rootGrp;
-    this.setExtent(30);
+    if (!keepCamera) this.setExtent(30);
     const parking = store.curGrp?.render_mode === 'Parking';
     store.selKey=null;
     const baseMat =new THREE.MeshStandardMaterial({color:store.isDark?0x1a2235:0xdde3ef,roughness:.8,metalness:.25});
@@ -1206,22 +1227,28 @@ class ThreeEngine {
     this.paintTheme();
     this._mats={baseMat, pilMat, shelfMat};
     // slots by their X/Y when set, else on the row/column grid (slotPlaces), centred on the origin
-    const lay=this.slotPlaces(slots);
+    const lay=this.slotPlaces(slots), shop=prof(store.curGrp?.ws).shop;
+    if (shop && slots.length) {
+      const g=new THREE.Group(), pl=Object.fromEntries(Object.entries(lay.places).map(([k,p])=>[k,{...p, x:p.x+1, y:p.y+1}]));
+      g.position.set(-lay.w/2-1, 0, -lay.d/2-1); this.rootGrp.add(g); this._tgt=g; this.shopGround(slots, pl, lay.w+2, lay.d+2.4, shop); this._tgt=this.rootGrp;
+      if (!keepCamera) { this.setExtent(Math.max(20, lay.w*.95, lay.d*1.1)); this.tT=.45; this.tP=.95; }
+    }
     slots.forEach(sl=>{
       const p=lay.places[sl.wh];
-      this._slotMeshes(sl, p.x+p.w/2-lay.w/2, p.y+p.d/2-lay.d/2, parking);
+      this._slotMeshes(sl, p.x+p.w/2-lay.w/2, p.y+p.d/2-lay.d/2, parking, p.w, p.d);
     });
     this.drawPins();
     this._startAnimate();
   }
 
   // one slot's meshes at (cx, cz) in this._tgt: a rack of shelves, or a parking pillar with its bays
-  _slotMeshes(sl, cx, cz, parking) {
+  _slotMeshes(sl, cx, cz, parking, w=2.2, d=2.2) {
     const THREE=window.THREE, SW=2.2, SD=2.2, LVH=1.0, BASE=.1;
     const {baseMat, pilMat} = this._mats;
     const shelfMat = this._mats.shelfMat;
     const nL=sl.levels.length;
     if (parking) { this._parkingSlot(sl, cx, cz, SW, SD, BASE, baseMat, pilMat); return; }
+    if (shopOf(sl)) { this.fixture(sl, cx, cz, w, d, shopOf(sl)); return; }
       const base=new THREE.Mesh(new THREE.BoxGeometry(SW,BASE,SD),baseMat);
       base.position.set(cx,BASE/2,cz); base.castShadow=true; base.receiveShadow=true;
       this._tgt.add(base);
@@ -1307,7 +1334,7 @@ class ThreeEngine {
   // before anyone lays it out. A Floor draws its slots (racks or parking bays) inside its footprint, scaled to fit.
   setExtent(size) {
     const THREE=window.THREE, R=Math.max(20, size);
-    this.maxR=R*2.4; this.tR=Math.min(this.maxR, R*1.3); this.tPX=0; this.tPZ=0;
+    this.maxR=R*2.4; this.tR=Math.min(this.maxR, R*1.3); this.tPX=0; this.tPZ=0; this.tPY=0;
     this.camera.far=R*8; this.camera.updateProjectionMatrix();
     this.scene.fog.near=R*1.6; this.scene.fog.far=R*5;
     const span=Math.max(80, R*3);
@@ -1361,21 +1388,29 @@ class ThreeEngine {
     this._clear();
     this.meshMap={}; this.blockMap={}; store.selKey=null;
     this.paintTheme();
-    const {nodes, kids, root}=mapLayout(data), W=root._w, D=root._d;
+    const stack=stackOn(), {nodes, kids, root}=mapLayout(data, stack), W=root._w, D=root._d;
+    let tall=0;
     const TONE=store.isDark?[0x1d2a44,0x22324f,0x1a2438,0x253555]:[0xdfe7f3,0xd3deee,0xe8eef7,0xcbd7ea];
     const draw=(n, frame, depth)=>{
-      const grp=new THREE.Group(); grp.position.set(n._x||0, 0, n._y||0); frame.add(grp);
+      const grp=new THREE.Group(); grp.position.set(n._x||0, n._lift||0, n._y||0); frame.add(grp);
+      tall=Math.max(tall, n._lift||0);
       const y=.02+depth*.03;
       const pad=new THREE.Mesh(new THREE.BoxGeometry(n._w, .04, n._d),
-        new THREE.MeshStandardMaterial({color:TONE[depth%TONE.length], roughness:.95, transparent:true, opacity:depth?0.9:0.55}));
+        new THREE.MeshStandardMaterial({color:n._lift!=null&&store.isDark?0x475569:TONE[depth%TONE.length], roughness:.95, transparent:true, opacity:depth?0.9:0.55}));
       pad.position.set(n._w/2, y, n._d/2); pad.receiveShadow=true; grp.add(pad);
       const edge=new THREE.LineSegments(new THREE.EdgesGeometry(pad.geometry),
         new THREE.LineBasicMaterial({color:store.isDark?0x3b82f6:0x2563eb, transparent:true, opacity:depth?0.55:0.3}));
       edge.position.copy(pad.position); grp.add(edge);
       const alone=n.type==='Floor' && (kids[n.parent]||[]).length===1;  // an area's one floor: the area's label says it
-      if (n.id!==data.root && !alone) {
+      if (n._lift!=null) {  // a floor of a stack: its slab, posts down to the one below, and its name beside it
+        const slab=boxM(n._w, .16, n._d, paint(store.isDark?0x334155:0xe2e8f0)); slab.position.set(n._w/2, y-.1, n._d/2); grp.add(slab);
+        if (n._lift) [[0,0],[1,0],[0,1],[1,1]].forEach(([a,b])=>{ const post=boxM(.09, n._rise, .09, paint(0x94a3b8, {transparent:true, opacity:.55})); post.castShadow=false; post.position.set(a*n._w, y-.1-n._rise/2, b*n._d); grp.add(post); });
+        const gone=(n._slots||[]).flatMap(s=>s.levels).filter(v=>v.shelf && !lvHasStock(v)).length;
+        const tag=this.label(n.label+(gone?'  ·  '+gone+' empty':''), Math.max(.9, n._w*.045)); tag.position.set(-tag.scale.x/2-.6, 1, n._d); grp.add(tag);
+      } else if (n.id!==data.root && !alone) {
         const lbl=this.label(n.label, Math.max(.6, Math.min(depth<=1?3:1.6, Math.min(n._w,n._d)*.12)));
-        lbl.position.set(Math.min(n._w/2, lbl.scale.x/2+.3), 1.2+depth*.15, .2); grp.add(lbl);
+        const roof=Math.max(0, ...(kids[n.id]||[]).map(k=>k._lift||0));  // stacked floors: the name stands on top
+        lbl.position.set(roof ? n._w/2 : Math.min(n._w/2, lbl.scale.x/2+.3), roof ? roof+4.5 : 1.2+depth*.15, .2); grp.add(lbl);
       }
       this.blockMap[n.id]={grp, pad, edge, node:n, frame, kind:'node', parent:n.parent};
       pad.userData={block:n.id};
@@ -1383,7 +1418,8 @@ class ThreeEngine {
       if (String(n.rotation)==='90') { content.position.set(n._w,0,0); content.rotation.y=-Math.PI/2; }
       grp.add(content);
       if (n.type==='Floor') {
-        const fl=new THREE.Group(); fl.scale.setScalar(n._scale||1); fl.position.set(.5*(n._scale||1), 0, .5*(n._scale||1));
+        const fl=new THREE.Group(); fl.scale.setScalar(n._scale||1); const [ix,iz]=n._lift!=null ? n._in : [0,0], sc=n._scale||1;  // a smaller floor of a stack stands in its middle
+        fl.position.set(.5*sc+ix, 0, .5*sc+iz);
         content.add(fl);
         const pl=store.plans[n.id];
         if (pl) new THREE.TextureLoader().load(pl.url, t=>{  // the drawing of the floor, under its racks
@@ -1391,7 +1427,8 @@ class ThreeEngine {
           const sheet=new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({map:t, transparent:true, opacity:.7}));
           sheet.rotation.x=-Math.PI/2; sheet.position.set(pl.x+w/2, y+.03, pl.y+d/2); fl.add(sheet);
         });
-        const parking=n.render_mode==='Parking';
+        const parking=n.render_mode==='Parking', shop=prof(n.ws).shop;
+        if (shop && (n._slots||[]).length) { this._tgt=new THREE.Group(); this._tgt.position.set(-.5-ix/sc, y+.02, -.5-iz/sc); fl.add(this._tgt); this.shopGround(n._slots, Object.fromEntries(Object.entries(n._layout.places).map(([k,p])=>[k,{...p, x:p.x+.5+ix/sc, y:p.y+.5+iz/sc}])), ...(n._lift!=null ? [n._w, n._d].map(v=>v/(n._scale||1)) : [n._layout.w+1, n._layout.d+1]), shop); }
         this._mats=this._mats||{};
         this._mats.baseMat=new THREE.MeshStandardMaterial({color:store.isDark?0x1a2235:0xdde3ef,roughness:.8,metalness:.25});
         this._mats.pilMat=new THREE.MeshStandardMaterial({color:store.isDark?0x2d3a52:0xc5cdd8,roughness:.7,metalness:.4});
@@ -1399,7 +1436,7 @@ class ThreeEngine {
         (n._slots||[]).forEach(sl=>{
           const p=n._layout.places[sl.wh], sg=new THREE.Group(); sg.position.set(p.x, y+.04, p.y); fl.add(sg);
           this._tgt=sg;
-          this._slotMeshes(sl, p.w/2, p.d/2, parking);
+          this._slotMeshes(sl, p.w/2, p.d/2, parking, p.w, p.d);
           const hit=new THREE.Mesh(new THREE.BoxGeometry(p.w,.05,p.d), new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false}));
           hit.position.set(p.w/2,.03,p.d/2); hit.userData={block:'slot:'+sl.wh}; sg.add(hit);
           this.blockMap['slot:'+sl.wh]={grp:sg, pad:hit, node:{id:sl.wh, label:sl.label, x:p.x, y:p.y, _x:p.x, _y:p.y, slot:true}, frame:fl, kind:'slot', floor:n};
@@ -1415,10 +1452,11 @@ class ThreeEngine {
     this.drawPins();
     if (!keepCamera) {
       this.setExtent(Math.max(W, D));
-      this.tT=0; this.tP=.5;  // from the front and high: the map reads like a plan, its top edge at the top
+      if (tall) { this.tT=.55; this.tP=1.08; this.tPY=tall/2; }
+      else { this.tT=0; this.tP=.5; }  // from the front and high: the map reads like a plan, its top edge at the top
       // far enough that the whole site fits this screen, a narrow phone included
       const vf=this.camera.fov*Math.PI/360, hf=Math.atan(Math.tan(vf)*(this.camera.aspect||1));
-      const fit=Math.max((W/2)/Math.tan(hf), (D/2)/Math.tan(vf))*1.15;
+      const fit=tall ? Math.max((W/2+D*.35)/Math.tan(hf), (tall/2+D*.3+1.5)/Math.tan(vf))*1.2 : Math.max((W/2)/Math.tan(hf), (D/2)/Math.tan(vf))*1.15;
       this.maxR=Math.max(this.maxR, fit*1.5); this.tR=fit;
       // a tall narrow screen sits the camera further out than setExtent's fog: push the fog and far plane back
       this.scene.fog.near=Math.max(this.scene.fog.near, fit*1.1);
@@ -1432,14 +1470,14 @@ class ThreeEngine {
     store.selKey=key;
     const selLv=key?this.meshMap[key]?.lv:null;
     Object.entries(this.meshMap).forEach(([k,d])=>{
-      const isSel=k===key, same=selLv&&d.lv.label===selLv.label;
+      const isSel=k===key, same=selLv&&!d.shop&&d.lv.label===selLv.label;
       const hs=lvPaint(d.lv).on, col=lvColInt(d.lv);
       if (d.fillM){
         d.fillM.material.color.setHex(isSel?0xffffff:same?0xd0d8ff:col);
         d.fillM.material.emissive.setHex(isSel?0x3b82f6:same?0x1e3a8a:col);
         d.fillM.material.emissiveIntensity=isSel?.6:same?.28:.2;
       }
-      d.shellM.material.color.setHex(isSel?0x3b82f6:same?0x1e40af:hs?col:0x0f1520);
+      d.shellM.material.color.setHex(isSel?0x3b82f6:same?0x1e40af:hs?col:d.shop?0xdde3ef:0x0f1520);
       d.shellM.material.opacity=isSel?.4:same?.22:hs?.13:.06;
     });
   }
@@ -1607,6 +1645,248 @@ class ThreeEngine {
   }
 }
 
+/* ─────────────────────────────────────────────────────────────
+   THE SHOP LOOK (WMS Settings > Enable the Shop Look): a slot is drawn as its fixture, with one piece of goods for
+   every share of what is on it, so an empty place on the map is an empty place on the shelf. The shelf's edge carries
+   the colour of the open view. Sizes are metres.
+───────────────────────────────────────────────────────────── */
+const PALETTE = [0xef4444,0xf97316,0xf59e0b,0x84cc16,0x22c55e,0x14b8a6,0x0ea5e9,0x6366f1,0xa855f7,0xec4899,0xf43f5e,0xeab308];
+const NAMED = {black:0x27272a, white:0xf8fafc, blue:0x2563eb, navy:0x1e3a8a, red:0xdc2626, maroon:0x7f1d1d, green:0x16a34a, olive:0x65733a,
+  pink:0xf472b6, yellow:0xfacc15, orange:0xf97316, purple:0x9333ea, grey:0x9ca3af, gray:0x9ca3af, brown:0x78350f, beige:0xd6c7a1, cream:0xf5ecd7,
+  apple:0xdc2626, banana:0xfacc15, mango:0xfbbf24, tomato:0xef4444, spinach:0x15803d, lemon:0xfde047, onion:0x9d4a6c, potato:0xb08d57, carrot:0xf97316, grape:0x6b21a8, milk:0xf8fafc, water:0x7dd3fc};
+function goodsHex(it) {  // the colour in its name, else one that stays the same for the item
+  const t=(it.n||it.c||'').toLowerCase(), named=Object.keys(NAMED).find(k=>new RegExp('\\b'+k).test(t));
+  if (named) return NAMED[named];
+  let h=0; for (const ch of it.c||t) h=(h*31+ch.charCodeAt(0))>>>0;
+  return PALETTE[h%PALETTE.length];
+}
+const SHELF_CLR = [['#22c55e','Shelf full'], ['#facc15','Shelf low'], ['#ef4444','Shelf empty']];
+function shelfHex(lv) { const p=lvFill(lv)||0; return SHELF_CLR[!lvHasStock(lv)||p<=0 ? 2 : p<35 ? 1 : 0][0]; }
+const shopOf = sl => prof(sl.ws).shop;
+// what stands on n places of a level: [item or null], each item together and its gaps after it
+function facings(lv, n) {
+  const its=(lv.items||[]).filter(i=>i.a>0||i.max).slice().sort((a,b)=>a.c<b.c?-1:1), room=i=>Math.max(i.max||0, i.a, 1);
+  const all=its.reduce((s,i)=>s+room(i), 0), p=lvFill(lv), out=[];
+  its.forEach(i=>{
+    const places=Math.max(1, Math.round(n*room(i)/all)), full=i.max ? i.a/i.max : p==null ? .8 : Math.min(p,100)/100;
+    const stand=i.a>0 ? Math.max(1, Math.round(places*Math.min(full,1))) : 0;
+    for (let j=0;j<places;j++) out.push(j<stand ? i : null);
+  });
+  return out.slice(0, n);
+}
+const boxM = (w,h,d,mat) => { const m=new window.THREE.Mesh(new window.THREE.BoxGeometry(w,h,d), mat); m.castShadow=m.receiveShadow=true; return m; };
+const paint = (color, more={}) => new window.THREE.MeshStandardMaterial({color, roughness:.7, metalness:.05, ...more});
+
+Object.assign(ThreeEngine.prototype, {
+  put(m, x, y, z) { m.position.set(x,y,z); this._tgt.add(m); return m; },
+
+  // many copies of one shape in one draw call: [{x,y,z, s:[sx,sy,sz], ry, rz, c}]
+  many(geo, list, more) {
+    const THREE=window.THREE;
+    if (!list.length) { geo.dispose(); return; }
+    const m=new THREE.InstancedMesh(geo, paint(0xffffff, {roughness:.55, ...more}), list.length), o=new THREE.Object3D(), c=new THREE.Color();
+    list.forEach((p,i)=>{
+      o.position.set(p.x,p.y,p.z); o.rotation.set(p.rx||0, p.ry||0, p.rz||0); o.scale.set(...(p.s||[1,1,1])); o.updateMatrix();
+      m.setMatrixAt(i, o.matrix); m.setColorAt(i, c.setHex(p.c));
+    });
+    m.castShadow=true; this._tgt.add(m);
+  },
+
+  // a board with words, readable from both sides
+  board(text, height, {bg='#2563eb', fg='#ffffff', width, image}={}) {
+    const THREE=window.THREE, c=document.createElement('canvas'), x=c.getContext('2d'), px=64, font=`700 ${px}px -apple-system,Inter,sans-serif`;
+    x.font=font; c.width=Math.ceil(x.measureText(text).width)+70; c.height=112;
+    x.fillStyle=bg; x.beginPath();
+    if (x.roundRect) x.roundRect(0,0,c.width,c.height,22); else x.rect(0,0,c.width,c.height);
+    x.fill(); x.font=font; x.fillStyle=fg; x.textBaseline='middle'; x.fillText(text,35,c.height/2+4);
+    const t=new THREE.CanvasTexture(c); t.anisotropy=8;
+    let h=height, w=h*c.width/c.height;
+    if (width && w>width) { h*=width/w; w=width; }
+    const mat=new THREE.MeshBasicMaterial({map:t, transparent:true}), g=new THREE.Group();
+    [0, Math.PI].forEach(ry=>{ const f=new THREE.Mesh(new THREE.PlaneGeometry(w,h), mat); f.rotation.y=ry; f.position.z=ry?-.012:.012; g.add(f); });
+    if (image) new THREE.TextureLoader().load(image, tx=>{  // a logo takes the place of the words
+      const iw=h*tx.image.width/tx.image.height;
+      g.children.forEach(f=>{ f.scale.x=iw/w; f.material=new THREE.MeshBasicMaterial({map:tx, transparent:true}); });
+    });
+    return g;
+  },
+
+  // one level of a fixture: its coloured edge, the glow around it, and what the mouse meets
+  shelfPart(sl, lv, li, box, edge) {
+    const THREE=window.THREE, {x,y,z,w,h,d}=box, on=lvPaint(lv).on, col=lvColInt(lv);
+    let fillM=null;
+    if (on) {
+      fillM=new THREE.Mesh(new THREE.BoxGeometry(...edge.size), paint(col, {emissive:col, emissiveIntensity:.2, roughness:.4}));
+      this.put(fillM, ...edge.at);
+    }
+    const shell=this.put(new THREE.Mesh(new THREE.BoxGeometry(w,h,d),
+      new THREE.MeshStandardMaterial({color:on?col:0xdde3ef, transparent:true, opacity:!on?.06:lv.shelf&&!lvHasStock(lv)?.4:.13, side:THREE.BackSide, depthWrite:false})), x,y,z);
+    const proxy=new THREE.Mesh(new THREE.BoxGeometry(w,h,d), new THREE.MeshBasicMaterial({transparent:true, opacity:0, depthWrite:false}));
+    proxy.userData={slot:sl, lv, key:lvKey(sl,lv)}; this.put(proxy, x,y,z);
+    this.meshMap[lvKey(sl,lv)]={fillM, shellM:shell, proxy, lv, slot:sl, li, col, shop:true};
+  },
+  goodsHex(it, lv) { return byFill() ? goodsHex(it) : lvColInt(lv); },
+
+  fixture(sl, cx, cz, w, d, shop) {
+    const kind=sl.fixture || (sl.levels.length ? (shop.type==='Clothing Store' ? 'Clothes Rail' : 'Shelf') : 'Table');
+    const home=this._tgt, g=new window.THREE.Group(); g.position.set(cx,0,cz); home.add(g); this._tgt=g;
+    const turned=d>w && kind!=='Entrance' && kind!=='Till';  // long side along X, whichever way it stands
+    if (turned) { g.rotation.y=Math.PI/2; [w,d]=[d,w]; }
+    const top=({'Shelf':this.gondola, 'Fridge':this.fridge, 'Clothes Rail':this.rail, 'Table':this.table, 'Fruit Stand':this.crates, 'Till':this.till, 'Entrance':this.entrance}[kind]||this.gondola).call(this, sl, w, d, shop);
+    if (top && !['Till','Entrance'].includes(kind) && sl.label) {
+      const b=this.board(sl.label, .34, {bg:sl.colour||shop.colour, width:w*.8}); b.position.set(0, top+.32, 0); g.add(b);
+    }
+    this._tgt=home;
+  },
+
+  // packets and bottles side by side; `sides` 1 or 2
+  shelfGoods(lv, y, w, d, h, sides, seed) {
+    const THREE=window.THREE, boxes=[], tins=[], step=.24, n=Math.min(60, Math.max(3, Math.floor((w-.1)/step)));
+    const pitch=(w-.1)/n, deep=sides>1 ? d/2-.09 : d-.12;
+    for (let s=0;s<sides;s++) facings(lv, n).forEach((it,i)=>{
+      if (!it) return;
+      const c=this.goodsHex(it, lv), tin=((it.c||'').length+(it.c||'').charCodeAt((it.c||'x').length-1))%3===0, x=-w/2+.05+pitch*(i+.5);
+      const hh=h*(.62+.22*(((it.c||'').length*7+seed)%5)/5), z=sides>1 ? (s?-1:1)*(d/4+.02) : .02;
+      (tin?tins:boxes).push({x, y:y+hh/2, z, s:tin?[pitch*.8, hh*.86, Math.min(deep,.42)]:[pitch*.88, hh, deep], c});
+      if (tin) tins[tins.length-1].y=y+hh*.43;
+    });
+    this.many(new THREE.BoxGeometry(1,1,1), boxes);
+    this.many(new THREE.CylinderGeometry(.5,.5,1,14), tins, {roughness:.3});
+  },
+
+  gondola(sl, w, d) {
+    const LH=.46, base=.14, n=Math.max(1, sl.levels.length), H=base+n*LH, body=paint(store.isDark?0xdbe2ea:0xb9c2ce, {roughness:.8});
+    this.put(boxM(w, base, d, paint(0xcbd5e1)), 0, base/2, 0);
+    this.put(boxM(w, H, .05, body), 0, H/2, 0);
+    [-1,1].forEach(s=>this.put(boxM(.05, H, d*.96, body), s*(w/2-.025), H/2, 0));
+    sl.levels.forEach((lv,i)=>{
+      const y=base+i*LH, deep=d*(i ? .92 : 1);
+      this.put(boxM(w-.08, .025, deep, body), 0, y+.028, 0);  // the board hides the coloured edge but for its front
+      this.shelfPart(sl, lv, i, {x:0,y:y+LH/2,z:0,w,h:LH-.02,d:d+.04}, {size:[w-.06,.05,deep+.03], at:[0,y,0]});
+      this.shelfGoods(lv, y+.04, w-.12, deep, LH-.09, 2, i);
+    });
+    this.put(boxM(w, .04, d*.5, body), 0, H, 0);
+    return H;
+  },
+
+  fridge(sl, w, d) {
+    const LH=.5, base=.22, n=Math.max(1, sl.levels.length), H=base+n*LH+.18, body=paint(0x1e293b, {roughness:.35, metalness:.4});
+    this.put(boxM(w, base, d, body), 0, base/2, 0);
+    this.put(boxM(w, .18, d, body), 0, H-.09, 0);
+    this.put(boxM(w, H, .06, paint(0xe0f2fe, {emissive:0x7dd3fc, emissiveIntensity:.45})), 0, H/2, -d/2+.03);
+    [-1,1].forEach(s=>this.put(boxM(.06, H, d, body), s*(w/2-.03), H/2, 0));
+    sl.levels.forEach((lv,i)=>{
+      const y=base+i*LH;
+      this.put(boxM(w-.12, .02, d-.14, paint(0xe2e8f0)), 0, y, 0);
+      this.shelfPart(sl, lv, i, {x:0,y:y+LH/2,z:0,w,h:LH-.02,d:d+.03}, {size:[w-.12,.05,.04], at:[0,y,d/2-.05]});
+      this.shelfGoods(lv, y+.02, w-.14, d-.16, LH-.1, 1, i+2);
+    });
+    const doors=Math.max(1, Math.round(w/.9));
+    const glass=new window.THREE.Mesh(new window.THREE.PlaneGeometry(w-.1, H-base-.18), new window.THREE.MeshStandardMaterial({color:0xbae6fd, transparent:true, opacity:.16, roughness:.05, metalness:.3, depthWrite:false}));
+    this.put(glass, 0, base+(H-base-.18)/2, d/2);
+    for (let i=0;i<=doors;i++) this.put(boxM(.035, H-base-.18, .035, body), -w/2+.05+(w-.1)*i/doors, base+(H-base-.18)/2, d/2);
+    return H;
+  },
+
+  // garments on a bar; two levels hang one above the other
+  rail(sl, w, d) {
+    const THREE=window.THREE, n=Math.max(1, sl.levels.length), LH=n>1?1.0:1.45, steel=()=>paint(0xcbd5e1, {metalness:.85, roughness:.25}), H=.12+n*LH;
+    [-1,1].forEach(s=>{ this.put(boxM(.045, H, .045, steel()), s*(w/2-.06), H/2, 0); this.put(boxM(.07, .05, Math.min(d,.9), steel()), s*(w/2-.06), .025, 0); });
+    if (!this.shirt || !this.shirt.attributes.position) {  // a T-shirt seen from the side of the rail
+      const s=new THREE.Shape([[-.13,0],[-.05,.02],[.05,.02],[.13,0],[.26,-.16],[.19,-.23],[.14,-.17],[.15,-.66],[-.15,-.66],[-.14,-.17],[-.19,-.23],[-.26,-.16]].map(p=>new THREE.Vector2(...p)));
+      this.shirt=new THREE.ExtrudeGeometry(s, {depth:.035, bevelEnabled:false}); this.shirt.rotateY(Math.PI/2);
+    }
+    sl.levels.forEach((lv,i)=>{
+      const y=.12+(i+1)*LH-.08, spots=Math.min(50, Math.max(4, Math.floor((w-.2)/.085))), list=[], long=n>1?1.12:1.5;
+      this.put(boxM(w-.1, .035, .035, steel()), 0, y, 0);
+      facings(lv, spots).forEach((it,k)=>{ if (it) list.push({x:-w/2+.12+(w-.24)*(k+.5)/spots, y:y-.05, z:0, ry:.16*Math.sin(k*2.3), s:[1, long*(1+.05*Math.sin(k*1.7)), Math.min(1.45, d*.9)], c:this.goodsHex(it, lv)}); });
+      this.shelfPart(sl, lv, i, {x:0,y:y-LH/2+.06,z:0,w,h:LH-.04,d:Math.min(d,.95)}, {size:[w-.02,.06,.07], at:[0,y+.045,0]});
+      this.many(this.shirt.clone(), list, {roughness:.85, side:THREE.DoubleSide});
+    });
+    return H;
+  },
+
+  // folded piles on tables, one level beside the other
+  table(sl, w, d) {
+    const n=Math.max(1, sl.levels.length), H=.72, wood=()=>paint(0xc89b6d, {roughness:.6}), part=w/n;
+    this.put(boxM(w, .06, d, wood()), 0, H, 0);
+    [[-1,-1],[-1,1],[1,-1],[1,1]].forEach(([a,b])=>this.put(boxM(.07, H, .07, wood()), a*(w/2-.08), H/2, b*(d/2-.08)));
+    sl.levels.forEach((lv,i)=>{
+      const x0=-w/2+part*i, cols=Math.max(2, Math.floor(part/.36)), rows=Math.max(1, Math.floor(d/.42)), high=5, list=[];
+      facings(lv, cols*rows*high).forEach((it,k)=>{
+        const pile=Math.floor(k/high); if (it) list.push({x:x0+part*((pile%cols)+.5)/cols, y:H+.06+(k%high)*.055, z:-d/2+d*(Math.floor(pile/cols)+.5)/rows, ry:.05*Math.sin(k*3), s:[.28,.05,.32], c:this.goodsHex(it, lv)});
+      });
+      this.shelfPart(sl, lv, i, {x:x0+part/2,y:H+.2,z:0,w:part-.02,h:.42,d}, {size:[part-.04,.05,d+.03], at:[x0+part/2,H-.01,0]});
+      this.many(new window.THREE.BoxGeometry(1,1,1), list, {roughness:.9});
+    });
+    return H+.42;
+  },
+
+  // tilted crates of fruit and vegetables
+  crates(sl, w, d) {
+    const THREE=window.THREE, n=Math.max(1, sl.levels.length), wood=()=>paint(0xa9763f, {roughness:.8}), part=w/n, H=.62;
+    this.put(boxM(w, H, d*.8, paint(0x3f6212)), 0, H/2, 0);
+    sl.levels.forEach((lv,i)=>{
+      const cx=-w/2+part*(i+.5), g=new THREE.Group(), home=this._tgt; g.position.set(cx, H+.1, 0); g.rotation.x=.24; home.add(g); this._tgt=g;
+      this.put(boxM(part-.06, .05, d-.06, wood()), 0, 0, 0);
+      [-1,1].forEach(s=>{ this.put(boxM(part-.06, .17, .035, wood()), 0, .07, s*(d/2-.05)); this.put(boxM(.035, .17, d-.06, wood()), s*(part/2-.05), .07, 0); });
+      const cols=Math.max(3, Math.floor((part-.14)/.15)), rows=Math.max(3, Math.floor((d-.14)/.15)), list=[];
+      facings(lv, cols*rows*2).forEach((it,k)=>{
+        const up=k%2, at=Math.floor(k/2); if (it) list.push({x:-(part-.16)/2+(part-.16)*((at%cols)+.5)/cols+up*.06, y:.1+up*.1, z:-(d-.16)/2+(d-.16)*(Math.floor(at/cols)+.5)/rows+up*.05, c:this.goodsHex(it, lv)});
+      });
+      this.many(new THREE.SphereGeometry(.082, 10, 8), list, {roughness:.45});
+      this._tgt=home;
+      this.shelfPart(sl, lv, i, {x:cx,y:H+.18,z:0,w:part-.03,h:.5,d}, {size:[part-.05,.07,.04], at:[cx,H-.05,d/2+.02]});
+    });
+    return H+.55;
+  },
+
+  till(sl, w, d, shop) {
+    const dark=()=>paint(0x334155, {roughness:.4});
+    this.put(boxM(w, .8, d*.55, paint(0xf8fafc)), 0, .4, 0);
+    this.put(boxM(w, .12, d*.55+.02, paint(new window.THREE.Color(shop.colour).getHex())), 0, .62, 0);
+    this.put(boxM(w*.6, .03, d*.4, dark()), -w*.15, .83, 0);
+    this.put(boxM(.05, .35, .05, dark()), w*.32, 1.0, 0);
+    const s=this.put(boxM(.42, .28, .03, paint(0x0f172a, {emissive:0x38bdf8, emissiveIntensity:.8})), w*.32, 1.25, 0); s.rotation.y=.35;
+    const b=this.board(sl.label||'Till', .26, {bg:'#0f172a'}); b.position.set(0, 1.85, 0); this._tgt.add(b);
+    this.put(boxM(.03, .95, .03, dark()), 0, 1.3, 0);
+  },
+
+  entrance(sl, w, d, shop) {
+    const THREE=window.THREE, c=new THREE.Color(shop.colour).getHex(), H=2.5;
+    [-1,1].forEach(s=>this.put(boxM(.16, H, .2, paint(c)), s*(w/2-.08), H/2, 0));
+    this.put(boxM(w, .5, .24, paint(c)), 0, H-.05, 0);
+    const mat=this.put(boxM(w-.3, .02, d, paint(c, {transparent:true, opacity:.35})), 0, .02, 0); mat.castShadow=false;
+    const b=this.board(shop.logo?' ':(sl.label||'Welcome'), .42, {bg:shop.logo?'#ffffff':shop.colour, width:w*.9, image:shop.logo}); b.scale.z=11; b.position.set(0, H-.05, 0); this._tgt.add(b);
+  },
+
+  // the ground of a shop floor: light tiles, a glass wall around it, and each department's own carpet and name
+  shopGround(slots, places, w, d, shop) {
+    const THREE=window.THREE, c=document.createElement('canvas'); c.width=c.height=64;
+    const x=c.getContext('2d'), [a,b]=store.isDark?['#8d8a86','#827f7b']:['#aea89d','#a29b90'];  // the lights are strong and a little blue
+    x.fillStyle=a; x.fillRect(0,0,64,64); x.fillStyle=b; x.fillRect(0,0,32,32); x.fillRect(32,32,32,32);
+    const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.repeat.set(w/1.6, d/1.6);
+    const tiles=new THREE.Mesh(new THREE.PlaneGeometry(w, d), paint(0xffffff, {map:t, roughness:.95, metalness:0})); tiles.rotation.x=-Math.PI/2; tiles.receiveShadow=true;
+    this.put(tiles, w/2, .012, d/2);
+    const tint=new THREE.Color(shop.colour).getHex(), glass=()=>new THREE.MeshStandardMaterial({color:tint, transparent:true, opacity:.16, roughness:.1, depthWrite:false, side:THREE.DoubleSide});
+    const wall=(ww,h,x0,z0,ry)=>{ const m=new THREE.Mesh(new THREE.PlaneGeometry(ww,h), glass()); m.rotation.y=ry; this.put(m, x0, h/2, z0); const e=boxM(ry?.05:ww, .05, ry?ww:.05, paint(tint)); this.put(e, x0, h, z0); };
+    wall(w, 1.3, w/2, 0, 0); wall(d, 1.3, 0, d/2, Math.PI/2); wall(d, 1.3, w, d/2, Math.PI/2);
+    const areas={};
+    slots.forEach(sl=>{
+      const key=(sl.zone_path||[]).join(' › '), p=places[sl.wh]; if (!key || !p) return;
+      const r=areas[key]=areas[key]||{x0:1e9,y0:1e9,x1:-1e9,y1:-1e9,colour:sl.colour,label:sl.zone_path[sl.zone_path.length-1]};
+      r.x0=Math.min(r.x0,p.x); r.y0=Math.min(r.y0,p.y); r.x1=Math.max(r.x1,p.x+p.w); r.y1=Math.max(r.y1,p.y+p.d);
+    });
+    Object.values(areas).forEach((r,i)=>{
+      const col=r.colour ? hexInt(r.colour) : PALETTE[(i*5+7)%PALETTE.length], m=.45, rw=r.x1-r.x0+2*m, rd=r.y1-r.y0+2*m;
+      const carpet=new THREE.Mesh(new THREE.PlaneGeometry(rw, rd), paint(col, {transparent:true, opacity:.3, roughness:.95})); carpet.rotation.x=-Math.PI/2; carpet.receiveShadow=true;
+      this.put(carpet, (r.x0+r.x1)/2, .02+i*.0006, (r.y0+r.y1)/2);
+      const name=this.board(r.label, .62, {bg:'#'+col.toString(16).padStart(6,'0'), width:rw*.9}).children[0].clone(); name.rotation.set(-Math.PI/2,0,0);
+      this.put(name, (r.x0+r.x1)/2, .032+i*.0006, r.y1+m+.36);
+    });
+  },
+});
+
 const engine = new ThreeEngine();
 let layoutSeq = 0;  // the same for the new layout's preview
 let colorSeq = 0;  // the colours being loaded: an answer that a newer request overtook is dropped
@@ -1614,7 +1894,16 @@ let mapSeq = 0;  // the map being loaded: a page that lands after another map (o
 // Where each warehouse of a map goes, in metres from its parent's corner (_x, _y), and its size (_w, _d): placed ones
 // where they were put, the rest packed in rows below; a Floor fits its slots (_layout, _scale). The 3D map and the
 // 2D plan both draw from it. It writes onto data's nodes: pass the 2D view a copy that is not reactive.
-function mapLayout(data) {
+// Stacked floors (WMS Settings > Enable Stacked Floors): each building that has them on shows its floors one above the
+// other, by Floor Number. Off while the layout is edited, and in 2D.
+const floorsIn = (n, kids) => n.type==='Building' && prof(n.ws).stacked ? (kids[n.id]||[]).filter(k=>k.type==='Floor') : [];
+function canStack() {
+  const nodes=store.mapMode && store.mapData ? store.mapData.nodes : [], kids={};
+  nodes.forEach(n=>{ (kids[n.parent]=kids[n.parent]||[]).push(n); });
+  return nodes.filter(n=>floorsIn(n, kids).length>1);
+}
+function stackOn() { const can=canStack(); return !store.mapEdit && !!can.length && (store.stack==null ? can.some(n=>prof(n.ws).stacked.first) : store.stack); }
+function mapLayout(data, stack=false) {
   const nodes=Object.fromEntries(data.nodes.map(n=>[n.id, n]));
   const kids={};
   data.nodes.forEach(n=>{ if (n.id!==data.root && nodes[n.parent]) (kids[n.parent]=kids[n.parent]||[]).push(n); });
@@ -1632,6 +1921,14 @@ function mapLayout(data) {
     if (!ks.length) return [L||LEAF[0], B||LEAF[1]];
     ks.forEach(k=>{ const [w,d]=measure(k); [k._w,k._d]=String(k.rotation)==='90'?[d,w]:[w,d]; });
     let maxX=0, maxY=0;
+    const pile=stack ? floorsIn(n, kids) : [];
+    ks.forEach(k=>{ k._lift=null; });
+    if (pile.length>1 && pile.length===ks.length) {
+      const w=Math.max(...ks.map(k=>k._w)), d=Math.max(...ks.map(k=>k._d)), rise=Math.max(4.2, Math.min(9, Math.max(w,d)*.3));
+      const at=k=>k.floor_no==null ? pile.indexOf(k) : k.floor_no;
+      [...pile].sort((a,b)=>at(a)-at(b)).forEach((k,i)=>{ Object.assign(k, {_in:[(w-k._w)/2, (d-k._d)/2], _x:PAD, _y:PAD, _w:w, _d:d, _lift:i*rise, _rise:rise}); });
+      return [w+2*PAD, d+2*PAD];
+    }
     ks.filter(k=>k.x!=null||k.y!=null).forEach(k=>{
       k._x=parseFloat(k.x)||0; k._y=parseFloat(k.y)||0; maxX=Math.max(maxX,k._x+k._w); maxY=Math.max(maxY,k._y+k._d);
     });
@@ -1657,7 +1954,7 @@ function mapLayout(data) {
 // the open view drawn again: the map of a warehouse, or one Floor's racks (search-filtered)
 function redraw(keepCamera=false) {
   if (store.mapMode && store.mapData) engine.buildMap(store.mapData, keepCamera);
-  else engine.buildScene(filteredSlots());
+  else engine.buildScene(filteredSlots(), keepCamera);
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -2120,7 +2417,7 @@ const actions = {
       if (w.floors[w.at]!==f) return;
       w.error='';
       const first=!w.since;
-      Object.assign(w, {since:d.now, looks:w.looks+1, picks:d.picks, moves_today:d.moves_today, moves:[...d.moves, ...w.moves].slice(0, 8)});
+      Object.assign(w, {since:d.now, looks:w.looks+1, picks:d.picks, sales:d.sales, moves_today:d.moves_today, moves:[...d.moves, ...w.moves].slice(0, 8)});
       if (d.alerts) w.alerts=d.alerts;
       if (d.moves.length) {
         if (!first) await actions.refreshCurrentFloor();
@@ -2172,6 +2469,21 @@ const actions = {
       } catch(e){ console.error('WT: map page', e); notify('Could not load the rest of the map: '+(e.message||e), 'red'); break; }
     }
     if (seq===mapSeq) store.mapLoading=null;
+  },
+
+  // the open map again, after a sale. ponytail: a site that loads in pages waits until it is opened again
+  async refreshMap() {
+    const id=store.mapRoot, seq=mapSeq, ok=()=>seq===mapSeq && store.mapMode && store.mapRoot===id && !store.mapEdit && !store.loading;
+    if (!ok() || store.mapLoading) return;
+    const data=await call('get_map',{warehouse:id});
+    if (data.next!=null) return;
+    await actions.loadColors(id, curWs());
+    if (!ok()) return;
+    store.mapData=data; store.slots=Object.values(data.slots||{}).flat();
+    if (store.curView!=='3d') return;
+    const key=store.selKey, sel=store.mapSel; redraw(true);
+    if (sel) actions.mapSelect(sel);
+    if (key && engine.meshMap[key]) { engine.highlight(key); if (store.dpOpen) store.dpData=engine.meshMap[key]; }
   },
 
   async drillMap(node) {
@@ -2691,7 +3003,7 @@ const actions = {
       store.imAllItems = {};
       actions.loadExtras(g.id, g.ws, true);
       if (store.curView==='3d') {
-        redraw();
+        redraw(true);
         if (keep && engine.meshMap[keep]) {
           engine.highlight(keep);
           if (store.dpOpen) store.dpData = engine.meshMap[keep];
@@ -2701,7 +3013,9 @@ const actions = {
   },
 
   // ── Move an item: drag it onto another level, or press Move and choose one. Both open the Move dialog. ──
-  canMoveFrom(slot) { return !!(store.canMove && !store.mapEdit && slot && prof(slot.ws).moves); },  // not over an unsaved layout
+  redraw() { redraw(); },
+  editLayout() { const was=stackOn(); store.mapEdit=true; store.mapHover=null; if (was) redraw(); },
+  canMoveFrom(slot) { return !!(store.canMove && !store.mapEdit && slot && prof(slot.ws).moves && !(slot.levels||[]).some(v=>v.shelf)); },  // not over an unsaved layout
 
   findLevel(wh) {
     for (const slot of store.slots) { const lv=slot.levels.find(x=>x.wh===wh); if (lv) return {slot, lv}; }
@@ -3116,7 +3430,7 @@ const TopBar = defineComponent({
       actions.clearSearch();
     }
     // the standalone page (/warehouse-3d, opened from the apps screen) has no desk navbar: offer the way back
-    return { store, hud, searchVal, onSearch, clearSearch, actions, fmtK, fmt, shortWh, inDesk: !!window.frappe };
+    return { canStack, stackOn, store, hud, searchVal, onSearch, clearSearch, actions, fmtK, fmt, shortWh, inDesk: !!window.frappe };
   },
   template: `
     <div id="wt-top">
@@ -3128,8 +3442,10 @@ const TopBar = defineComponent({
           <button :class="['wt-sw-btn', store.curView==='2d'?'act':'']" @click="actions.setView('2d')">⊞ 2D</button>
         </div>
         <button class="wt-theme-btn" @click="actions.toggleTheme()">{{store.isDark?'🌙':'☀️'}}</button>
+        <button v-if="store.curView==='3d' && !store.mapEdit && canStack().length" :class="['wt-sw-btn', 'wt-stack-btn', stackOn()?'on':'']" :aria-pressed="stackOn()"
+          @click="store.stack=!stackOn(); actions.redraw()" title="Show the floors of a building one above the other">🏢 Stacked {{l('Floor', 1)}}</button>
         <button v-if="store.mapMode && store.canEdit && !store.mapEdit && store.curView==='3d'" class="wt-sw-btn wt-map-edit-btn"
-          @click="store.mapEdit=true; store.mapHover=null" title="Drag areas and bays to where they stand">✎ Edit layout</button>
+          @click="actions.editLayout()" title="Drag areas and bays to where they stand">✎ Edit layout</button>
         <button v-if="store.curView==='3d' && !store.aisleMode && !store.mapMode"
           class="wt-sw-btn" style="background:rgba(99,102,241,.2);color:#a5b4fc;border:1px solid rgba(99,102,241,.4);border-radius:6px;height:26px;padding:0 10px"
           @click="actions.enterAisleView()" title="Enter aisle walk-through view">
@@ -3180,6 +3496,38 @@ const ColorBy = defineComponent({
     </label>`,
 });
 
+// today's sales over the map; the shelves that just sold light up
+const Live = defineComponent({
+  name: 'Live',
+  setup(){
+    const at=computed(()=>!store.wall && openId() && prof(curWs()).live ? openId() : null);
+    let t;
+    async function look() {
+      const id=at.value; if (!id || document.hidden || !appVisible()) return;
+      try {
+        const was=store.live && store.live.id===id ? store.live : null;
+        const d=await apiCall('warehouse_management.api.shop.get_live', {warehouse:id, since:was && was.now});
+        if (at.value!==id) return;
+        store.live={...d, id, moves:[...d.moves, ...(was ? was.moves : [])].slice(0, 5)};
+        if (!d.moves.length) return;
+        if (was) await (store.mapMode ? actions.refreshMap() : actions.refreshCurrentFloor());
+        engine.light(d.moves.flatMap(m=>m.levels));
+      } catch(e) { console.error('WT: live sales', e); }
+    }
+    watch(at, ()=>{ store.live=null; look(); }, {immediate:true});
+    onMounted(()=>{ t=setInterval(look, 10000); });
+    onUnmounted(()=>clearInterval(t));
+    return {store, at, fmt};
+  },
+  template: `
+    <div v-if="at && store.live && store.curView==='3d' && !store.mapEdit" id="wt-live" role="status">
+      <span class="wt-live-dot"></span><b>Live</b>
+      <span v-if="store.live.amount" class="wt-live-n">{{store.live.amount}}</span>
+      <span class="wt-live-n">{{fmt(store.live.count)}} sold today</span>
+      <span v-if="store.live.moves.length" :key="store.live.moves[0].at" class="wt-live-last">{{store.live.moves[0].label}}: {{store.live.moves[0].text}}</span>
+    </div>`,
+});
+
 const BottomBar = defineComponent({
   name: 'BottomBar',
   components: {ColorBy},
@@ -3202,13 +3550,13 @@ const BottomBar = defineComponent({
 const Tooltip = defineComponent({
   name: 'Tooltip',
   setup(){
-    return { store, UCH, fmt, FCH, lvFill, fillText, zoneLabel, lvNote };
+    return { store, UCH, fmt, lvFill, fillText, zoneLabel, lvNote };
   },
   computed:{
     uoms(){ return this.store.ttData?.lv?.uoms||[]; },
     lp(){ return this.store.ttData?lvFill(this.store.ttData.lv):0; },
     bar(){ return Math.min(this.lp==null?0:this.lp,100); },
-    clr(){ const hs=(this.uoms).some(u=>u.qty>0); return hs?FCH(this.lp):'rgba(255,255,255,.2)'; },
+    clr(){ const hs=(this.uoms).some(u=>u.qty>0); return hs?fillHex(this.store.ttData.lv):'rgba(255,255,255,.2)'; },
   },
   template: `
     <div id="wt-tt" v-if="store.ttVisible"
@@ -3312,6 +3660,10 @@ const ListPanel = defineComponent({
           <p v-if="store.panel.note" class="wt-pb-meta">{{store.panel.note}}</p>
           <div v-for="(r,i) in store.panel.rows" :key="i" class="wt-own">
             <b>{{r.title}}</b><span v-if="r.text" class="wt-pb-meta">{{r.text}}</span>
+            <table v-if="r.grid" class="wt-sizes"><thead><tr><th></th><th v-for="c in r.grid.cols" :key="c">{{c}}</th></tr></thead>
+              <tbody><tr v-for="ln in r.grid.lines" :key="ln.label"><th>{{ln.label}}</th>
+                <td v-for="c in r.grid.cols" :key="c"><button v-if="ln.cells[c]" :class="ln.cells[c].shelf ? '' : ln.cells[c].behind ? 'gone' : 'out'" @click="actions.goToHit(ln.cells[c])"
+                  :aria-label="ln.label+' '+c+': '+fmt(ln.cells[c].shelf)+' on the shelf, '+fmt(ln.cells[c].behind)+' behind'">{{fmt(ln.cells[c].shelf)}}<i>/{{fmt(ln.cells[c].behind)}}</i></button></td></tr></tbody></table>
             <span v-if="r.bad" class="wt-own-bad"><i>Needs attention</i></span>
             <div><button v-if="r.warehouse" class="wt-pb-fix" @click="actions.goToHit(r)">Show</button>
               <button v-if="r.args" class="wt-pb-fix" @click="actions.loadPanel(r.args)">Open</button>
@@ -3361,6 +3713,7 @@ const Wall = defineComponent({
         <h1>{{store.wall.title}}</h1>
         <div class="wt-wall-n"><b>{{hud.occ}}/{{hud.total}}</b>{{L('Level', 1)}} in use</div>
         <div class="wt-wall-n"><b>{{store.wall.moves_today}}</b>Moves today</div>
+        <div v-if="store.wall.sales" class="wt-wall-n"><b>{{store.wall.sales.amount || store.wall.sales.count}}</b>Sold today</div>
         <div v-if="store.wall.picks && store.wall.picks.lists" class="wt-wall-n"><b>{{store.wall.picks.done}}/{{store.wall.picks.lines}}</b>Lines picked · {{store.wall.picks.lists}} open pick{{store.wall.picks.lists>1?'s':''}}</div>
         <div class="wt-wall-clock">{{time(now)}}</div>
         <button @click="full()" title="Full screen" aria-label="Full screen">⛶</button>
@@ -3383,7 +3736,7 @@ const DetailPanel = defineComponent({
   name: 'DetailPanel',
   components: {Problems},
   setup(){
-    return { pinsAt, ownerOf, prof, store, UCH, fmt, FCH, fmtK, lvFill, lvKey, actions, lvNote, fillText, zoneLabel, lvHasStock, toteIt, inDesk: !!window.frappe };
+    return { pinsAt, ownerOf, prof, store, UCH, fmt, fillHex, fmtK, lvFill, lvKey, actions, lvNote, fillText, zoneLabel, lvHasStock, toteIt, inDesk: !!window.frappe };
   },
   computed:{
     d(){ return this.store.dpData; },
@@ -3398,6 +3751,7 @@ const DetailPanel = defineComponent({
         <div class="wt-dp-title">{{d.slot.label}} — {{d.lv.label}}</div>
         <div class="wt-dp-sub">{{zoneLabel(d.slot)}}{{d.lv.wh}} · {{fillText(d.lv)}}<span v-if="d.lv.bay_type"> · {{d.lv.bay_type}} bay</span><span v-if="d.lv.area"> · area {{fmt(d.lv.area)}}</span></div>
         <div v-if="lvNote(d.lv)" class="wt-dp-sub">{{store.colorBy}}: <b>{{lvNote(d.lv)}}</b></div>
+        <div v-if="d.lv.shelf" class="wt-dp-sub">Worked out from till sales. {{d.lv.shelf.checked ? 'Last checked '+new Date(d.lv.shelf.checked.replace(' ','T')).toLocaleString(undefined, {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}) : 'Not checked yet'}}</div>
         <div v-if="ownerOf(d.lv)" class="wt-dp-sub">👤 Responsible: <b>{{ownerOf(d.lv).person}}</b></div>
         <div v-for="b in store.bookings.filter(b=>b.location===d.lv.wh)" :key="b.name" class="wt-dp-sub">🎟 Booked for <b>{{b.booked_for || b.item_code}}</b></div>
         <Problems :rows="pinsAt(d.lv.wh, d.slot.wh)"/>
@@ -3419,7 +3773,7 @@ const DetailPanel = defineComponent({
         <div v-for="(u,ui) in (d.lv.uoms||[])" :key="ui" class="wt-urow" style="margin-bottom:6px">
           <div class="wt-ulbl">{{u.u}}</div>
           <div class="wt-utrack"><div class="wt-ufill" :style="{width:(u.cap>0?Math.min(100,Math.round(u.qty/u.cap*100)):100)+'%',background:UCH[ui]}"></div></div>
-          <div class="wt-uval">{{fmt(u.qty)}}/<input v-if="store.canEdit" class="wt-ucap-inp" type="number" :value="u.cap" min="0"
+          <div class="wt-uval">{{fmt(u.qty)}}/<input v-if="store.canEdit && !d.lv.shelf" class="wt-ucap-inp" type="number" :value="u.cap" min="0"
             @change="actions.updateCap(d.slot.wh, d.lv.wh, ui, $event.target.value)"/><span v-else>{{u.cap>0?fmt(u.cap):'∞'}}</span></div>
         </div>
 
@@ -3463,7 +3817,7 @@ const DetailPanel = defineComponent({
           <div class="wt-dp-lv-hdr">
             <div class="wt-dp-lv-name">{{lv2.label}} — {{lv2.wh}}</div>
             <div class="wt-dp-lv-pct"
-              :style="{color:lvHasStock(lv2)?FCH(lvFill(lv2)):'rgba(255,255,255,.2)'}">
+              :style="{color:lvHasStock(lv2)?fillHex(lv2):'rgba(255,255,255,.2)'}">
               {{fillText(lv2)}}
             </div>
           </div>
@@ -3478,10 +3832,10 @@ const DetailPanel = defineComponent({
 
         <button v-if="store.canBook && prof(d.slot.ws).bookings && !store.bookings.some(b=>b.location===d.lv.wh)" class="wt-cfg-btn" style="background:#0e7490" @click="actions.askBook(d.lv)">🎟 Book this {{l('Level', 0, d.slot.ws)}}</button>
         <button v-if="store.canReport && prof(d.slot.ws).problems" class="wt-cfg-btn" style="background:#b45309" @click="actions.reportProblem(d.lv.wh)">⚠ Report a problem</button>
-        <button v-if="store.canEdit" class="wt-cfg-btn" @click="actions.openCfg(d.slot.wh)">⚙ Configure stack {{l('Level', 1, d.slot.ws)}}</button>
-        <button v-if="store.canEdit" class="wt-cfg-btn" style="background:#475569" @click="actions.syncPutaway(d.slot.wh)"
+        <button v-if="store.canEdit && !d.lv.shelf" class="wt-cfg-btn" @click="actions.openCfg(d.slot.wh)">⚙ Configure stack {{l('Level', 1, d.slot.ws)}}</button>
+        <button v-if="store.canEdit && !d.lv.shelf" class="wt-cfg-btn" style="background:#475569" @click="actions.syncPutaway(d.slot.wh)"
           :title="'Create or update ERPNext Putaway Rules from this ' + l('Slot', 0, d.slot.ws) + '\\'s capacities'">⇄ Sync putaway rules</button>
-        <button v-if="store.canEdit && inDesk" class="wt-cfg-btn" style="background:#475569" @click="actions.splitArea(d.lv.wh)"
+        <button v-if="store.canEdit && inDesk && !d.lv.shelf" class="wt-cfg-btn" style="background:#475569" @click="actions.splitArea(d.lv.wh)"
           :title="'Carve a new area out of this ' + l('Level', 0, d.slot.ws) + ' and move some stock into it'">✂ Split this area</button>
       </template>
     </div>
@@ -3600,7 +3954,7 @@ const ConfigModal = defineComponent({
   setup(){
     const labelVal = ref('');
     watch(()=>store.cfgSlot, s=>{ labelVal.value=s?.label||''; });
-    return { store, actions, lvFill, FCH, labelVal };
+    return { store, actions, lvFill, fillHex, labelVal };
   },
   template: `
     <div id="wt-cfg-ov" :class="store.cfgOpen?'open':''" @click.self="actions.closeCfg()">
@@ -3622,7 +3976,7 @@ const ConfigModal = defineComponent({
             <div class="wt-cfg-preview">
               <div v-for="lv in store.cfgLvs" :key="lv.wh" style="flex:1;display:flex;align-items:flex-end;height:100%">
                 <div class="wt-cfg-pv-lv"
-                  :style="{width:'100%',height:Math.max(10,Math.round((Math.min(lvFill(lv)==null?30:lvFill(lv),100)/100)*38))+'px',background:(lv.uoms||[]).some(u=>u.qty>0)?FCH(lvFill(lv)):'rgba(255,255,255,.07)'}"
+                  :style="{width:'100%',height:Math.max(10,Math.round((Math.min(lvFill(lv)==null?30:lvFill(lv),100)/100)*38))+'px',background:(lv.uoms||[]).some(u=>u.qty>0)?fillHex(lv):'rgba(255,255,255,.07)'}"
                   :title="lv.label"></div>
               </div>
             </div>
@@ -3789,6 +4143,17 @@ const WarehouseFormModal = defineComponent({
                 <input type="number" step="0.1" v-model.number="store.whForm.wt_row_gap"/>
                 <span class="wt-whform-hint">Extra spacing after this row in the 3D floor view</span>
               </div>
+              <div class="wt-whform-row2">
+                <div class="wt-whform-field">
+                  <label>Length (m)</label>
+                  <input type="number" min="0" step="0.1" v-model.number="store.whForm.wt_length"/>
+                </div>
+                <div class="wt-whform-field">
+                  <label>Breadth (m)</label>
+                  <input type="number" min="0" step="0.1" v-model.number="store.whForm.wt_breadth"/>
+                </div>
+              </div>
+              <span class="wt-whform-hint" style="display:block;margin:-6px 0 12px">How large the map draws it, once it has a place on the map</span>
             </template>
 
             <div class="wt-whform-field">
@@ -4023,6 +4388,7 @@ function toneOf(st) {
   const p=st.fill;
   // Colour by: a bay takes its level that needs most attention; what holds many bays stays neutral
   if (!byFill()) return st.band!=null ? 'b'+st.band : st.used ? 'nodata' : 'empty';
+  if (st.shelf) return !st.used||p<=0 ? 'full' : p<35 ? 'mid' : 'low';  // in a shop it is the empty one that needs somebody
   return !st.bays?'':!st.used?'empty':p==null?'nocap':p>100?'over':p>=90?'full':p>=70?'high':p>=40?'mid':'low';
 }
 const toneClr = t => /^b\d/.test(t) ? (store.legend[+t.slice(1)]||{}).color : t==='nodata' ? NOCAP_H : TONE_CLR[t];
@@ -4107,8 +4473,10 @@ const NavBar = defineComponent({
     // 3D: the bar sits just under the top bar, which floats over the scene and wraps taller on a phone
     const topH = ref(46);
     const measure = ()=>{ const t=document.getElementById('wt-top'); if (t) topH.value = t.offsetHeight; };
-    onMounted(()=>{ document.addEventListener('keydown', onKey); window.addEventListener('resize', measure); measure(); });
-    onUnmounted(()=>{ document.removeEventListener('keydown', onKey); window.removeEventListener('resize', measure); clearTimeout(lit); });
+    let sized;  // its buttons come and go with what is open
+    onMounted(()=>{ document.addEventListener('keydown', onKey); window.addEventListener('resize', measure); measure();
+      const t=document.getElementById('wt-top'); if (t && window.ResizeObserver) (sized=new ResizeObserver(measure)).observe(t); });
+    onUnmounted(()=>{ document.removeEventListener('keydown', onKey); window.removeEventListener('resize', measure); if (sized) sized.disconnect(); clearTimeout(lit); });
     return { store, bar, topH, curId, label, parent, trail, sibs, sibAt, up, goSib, goTo, shortWh };
   },
   template: `
@@ -4155,7 +4523,7 @@ const View2D = defineComponent({
     function stats(slots){
       const known = slots.flatMap(s=>s.levels.map(lvFill)).filter(p=>p!=null);
       const bands = !byFill() && slots.length===1 ? slots[0].levels.map(lv=>(store.colors[lv.wh]||[])[0]).filter(b=>b!=null) : [];
-      return {bays:slots.length, used:slots.filter(hasStock).length, band: bands.length ? Math.max(...bands) : null,
+      return {bays:slots.length, used:slots.filter(hasStock).length, shelf:slots.length>0 && slots.every(s=>s.levels.length && s.levels.every(v=>v.shelf)), band: bands.length ? Math.max(...bands) : null,
         fill: known.length ? Math.round(known.reduce((a,b)=>a+b,0)/known.length) : null,
         hit: !hits.value || slots.some(s=>hits.value.has(s.wh))};
     }
@@ -4932,7 +5300,7 @@ const SetupWizard = defineComponent({
 ───────────────────────────────────────────────────────────── */
 const App = defineComponent({
   name: 'WarehouseTheatreVue',
-  components: { Sidebar, TopBar, BottomBar, Tooltip, MapPanel, DetailPanel, ListPanel, Wall, ItemModal, ConfigModal, FloorPlanModal, WarehouseManageModal, WarehouseFormModal, WarehouseDeleteConfirm, View3D, View2D, Loading, AislePicker, SetupWizard, MoveItem, Toast },
+  components: { Sidebar, TopBar, BottomBar, Tooltip, MapPanel, DetailPanel, ListPanel, Live, Wall, ItemModal, ConfigModal, FloorPlanModal, WarehouseManageModal, WarehouseFormModal, WarehouseDeleteConfirm, View3D, View2D, Loading, AislePicker, SetupWizard, MoveItem, Toast },
   setup(){
     onMounted(async ()=>{
       // Keyboard shortcuts
@@ -4991,6 +5359,7 @@ const App = defineComponent({
         <MapPanel/>
         <DetailPanel/>
         <ListPanel/>
+        <Live/>
         <Wall v-if="store.wall"/>
         <ItemModal/>
         <ConfigModal/>

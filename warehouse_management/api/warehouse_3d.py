@@ -5,6 +5,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
+from warehouse_management.api.shop import shelf_items, work_out
 from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import (
 	fieldnames,
 	settings_for,
@@ -89,6 +90,10 @@ EXTRA_FIELDS = (
 	"wt_pos_y",
 	"wt_rotation",
 	"wt_placed",
+	"wt_sells_from",
+	"wt_floor_no",
+	"wt_fixture",
+	"wt_colour",
 )
 
 
@@ -276,7 +281,7 @@ def _slots_of(floor, allowed):
 			COALESCE(w.wt_col, 0)     AS col,
 			COALESCE(w.wt_row_gap, 0) AS row_gap,
 			IF(w.wt_placed, w.wt_pos_x, NULL) AS x, IF(w.wt_placed, w.wt_pos_y, NULL) AS y,
-			w.wt_length AS length, w.wt_breadth AS breadth
+			w.wt_length AS length, w.wt_breadth AS breadth, w.wt_fixture AS fixture
 		FROM `tabWarehouse` w
 		WHERE w.lft > %(lft)s AND w.rgt < %(rgt)s
 		  AND w.wt_warehouse_type = 'Slot'
@@ -288,7 +293,7 @@ def _slots_of(floor, allowed):
 	)
 	zones = frappe.db.sql(
 		"""
-		SELECT w.warehouse_name AS label, w.lft, w.rgt FROM `tabWarehouse` w
+		SELECT w.warehouse_name AS label, w.lft, w.rgt, w.wt_colour AS colour FROM `tabWarehouse` w
 		WHERE w.lft > %(lft)s AND w.rgt < %(rgt)s AND w.wt_warehouse_type = 'Zone'
 		ORDER BY w.lft
 	""",
@@ -297,7 +302,9 @@ def _slots_of(floor, allowed):
 	)
 	for sl in slots:
 		# ponytail: slots x zones scan in Python; fine for thousands of each
-		sl["zone_path"] = [z.label for z in zones if z.lft < sl.lft and z.rgt > sl.rgt]
+		around = [z for z in zones if z.lft < sl.lft and z.rgt > sl.rgt]
+		sl["zone_path"] = [z.label for z in around]
+		sl["colour"] = next((z.colour for z in reversed(around) if z.colour), None)
 		del sl["lft"], sl["rgt"]
 	slots = [sl for sl in slots if sl["wh"] in allowed]
 
@@ -335,7 +342,8 @@ def get_map(warehouse: str, start: int = 0):
 		SELECT w.name AS id, w.warehouse_name AS label, w.parent_warehouse AS parent, w.is_group,
 			w.wt_warehouse_type AS type, COALESCE(w.wt_render_mode, 'Rack') AS render_mode,
 			IF(w.wt_placed, w.wt_pos_x, NULL) AS x, IF(w.wt_placed, w.wt_pos_y, NULL) AS y,
-			w.wt_length AS length, w.wt_breadth AS breadth, COALESCE(w.wt_rotation, '0') AS rotation
+			w.wt_length AS length, w.wt_breadth AS breadth, COALESCE(w.wt_rotation, '0') AS rotation,
+			w.wt_floor_no AS floor_no, w.wt_colour AS colour
 		FROM `tabWarehouse` w
 		WHERE w.lft >= %(lft)s AND w.rgt <= %(rgt)s AND w.disabled = 0
 			AND IFNULL(w.wt_warehouse_type, '') NOT IN %(hidden)s
@@ -507,9 +515,19 @@ def _levels_by_slot(slot_names, allowed):
 		tote_ids.setdefault(loc, []).append(tote_id)
 
 	extras = _level_extras([lv.wh for lv in levels])
+	shelves = shelf_items([lv.wh for lv in levels])
 	by_slot = {}
 	for lv in levels:
 		level_caps = caps.get(lv.wh, {})
+		if shelf := shelves.get(
+			lv.wh
+		):  # in a shop the stock is on the till's warehouse: show the shelf's share
+			_add_shelf(shelf, stock.setdefault(lv.wh, {}), level_caps, items.setdefault(lv.wh, []))
+			item_count[lv.wh] = item_count.get(lv.wh, 0) + sum(r.qty > 0 for r in shelf)
+			extras.setdefault(lv.wh, {})["shelf"] = {
+				"checked": min((str(r.checked_at) for r in shelf if r.checked_at), default=None),
+				"unchecked": sum(not r.checked_at for r in shelf),
+			}
 		uoms = [
 			{"u": uom, "qty": b["qty"], "reserved": b["reserved"], "cap": level_caps.get(uom, 0)}
 			for uom, b in stock.get(lv.wh, {}).items()
@@ -539,6 +557,33 @@ def _levels_by_slot(slot_names, allowed):
 			}
 		)
 	return by_slot
+
+
+def _shelf_rows(shelf):
+	return [
+		{
+			"c": r.item_code,
+			"n": r.item_name,
+			"u": r.stock_uom,
+			"a": r.qty,
+			"r": 0,
+			"t": None,
+			"shelf": 1,  # an estimate, and not to be moved as stock of this warehouse
+			"max": flt(r.max_qty),
+		}
+		for r in shelf
+	]
+
+
+def _add_shelf(shelf, stock, caps, items):
+	"""Put the shelf rules' estimates into a level's stock, capacity (its maximum, when none is set) and items."""
+	full = {}
+	for r in shelf:
+		stock.setdefault(r.stock_uom, {"qty": 0.0, "reserved": 0.0})["qty"] += r.qty
+		full[r.stock_uom] = full.get(r.stock_uom, 0) + flt(r.max_qty)
+	for uom, qty in full.items():
+		caps[uom] = caps.get(uom) or qty
+	items += _shelf_rows(shelf)
 
 
 SERIALS_PER_FLOOR = 5000  # ponytail: one query per floor; page the serial list if a floor holds more
@@ -692,6 +737,8 @@ PANELS = {
 	"replay": "enable_replay",
 	"fit": "enable_fit_check",
 	"docks": "enable_dock_appointments",
+	"gaps": "enable_shelf_gaps",
+	"sizes": "enable_size_grid",
 }
 # the reports the map links to: {name: its checkbox in WMS Settings}
 REPORTS = {
@@ -705,7 +752,16 @@ REPORTS = {
 def _profile(settings):
 	from warehouse_management.api.insights import can_see_value, views_for
 
+	shelves = cint(settings.get("enable_shelf_stock"))
 	return {
+		"shop": cint(settings.get("enable_shop_look"))
+		and {
+			"type": settings.store_type,
+			"colour": settings.shop_colour or "#2563eb",
+			"logo": settings.shop_logo,
+		},
+		"stacked": cint(settings.get("enable_stacked_floors")) and {"first": cint(settings.stacked_first)},
+		"live": shelves and cint(settings.get("enable_live_sales")),
 		"labels": _labels(settings),
 		"bay_fill": settings.bay_fill or "Fullest Level",
 		"views": views_for(settings),  # Colour by: only what is enabled and this user may see
@@ -720,7 +776,11 @@ def _profile(settings):
 		"spots": cint(settings.get("enable_best_spot")),
 		"bookings": cint(settings.get("enable_bookings")),
 		"tidy": cint(settings.get("enable_tidy_up")),
-		"panels": [panel for panel, flag in PANELS.items() if cint(settings.get(flag))],
+		"panels": [
+			panel
+			for panel, flag in PANELS.items()
+			if cint(settings.get(flag)) and (shelves or panel not in ("gaps", "sizes"))
+		],
 		"replay_days": cint(settings.get("replay_days")) or 90,
 		"plans": cint(settings.get("enable_floor_plan")),
 		"trial": cint(settings.get("enable_layout_trial"))
@@ -1291,6 +1351,14 @@ def find_locations(query: str):
 				}
 			)
 
+	shelves = [r for r in work_out(items) if r.qty > 0] if items else []
+	tills = {(r.item_code, r.place) for r in shelves}  # in a shop: the shelves, not the till's own warehouse
+	hits = [h for h in hits if h["kind"] != "Item" or (h["item"], h["warehouse"]) not in tills]
+	hits += [
+		{"kind": "Item", "ref": r.item_code, "item": r.item_code, "warehouse": r.warehouse, "qty": r.qty}
+		for r in shelves
+	]
+
 	if frappe.has_permission("Storage Bin", "read"):
 		for tote in frappe.get_list(
 			"Storage Bin",
@@ -1358,7 +1426,7 @@ def get_level_items(warehouse: str):
 	for r in rows:
 		wh = r.pop("warehouse")
 		r["t"] = totes[wh][1] if wh in totes else None
-	return rows
+	return rows + _shelf_rows(shelf_items([warehouse]).get(warehouse, []))
 
 
 def _levels_under(warehouse):
