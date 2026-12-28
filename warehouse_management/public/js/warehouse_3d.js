@@ -332,6 +332,8 @@ button.wt-own{cursor:pointer}button.wt-own:hover{border-color:var(--wt-accent)}
 @keyframes wt-pulse{50%{opacity:.5}}
 #wt-bot{position:absolute;bottom:0;left:var(--wt-sbw);right:0;display:flex;align-items:flex-end;justify-content:space-between;padding:9px 14px;background:linear-gradient(to top,rgba(12,14,20,.97) 55%,transparent);z-index:10;pointer-events:none}
 #wt-hint{flex:0 0 190px;font-size:9px;color:rgba(255,255,255,.25);line-height:1.8}
+#wt-app.light #wt-bot{background:linear-gradient(to top,rgba(240,242,245,.97) 55%,transparent)}
+#wt-app.light #wt-hint,#wt-app.light .wt-li{color:var(--wt-text2)}
 #wt-legend{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 8px;align-items:center}
 .wt-colorby{display:flex;align-items:center;gap:6px;margin:0;font-size:11px;font-weight:600;color:var(--wt-text2);white-space:nowrap;pointer-events:all}
 .wt-colorby select{width:auto;height:26px;border-radius:6px;border:1px solid var(--wt-border);background:var(--wt-bg3);color:var(--wt-text);font-size:11px;padding:0 6px}
@@ -1013,10 +1015,8 @@ class ThreeEngine {
     this.renderer.shadowMap.enabled=true;
     this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
-    const bgCol = store.isDark ? 0x0c0e14 : 0xf0f2f5;
-    this.renderer.setClearColor(bgCol,1);
-    this.scene.background = new THREE.Color(bgCol);
-    this.scene.fog = new THREE.Fog(bgCol,50,130);
+    this.scene.background = new THREE.Color();
+    this.scene.fog = new THREE.Fog(0,50,130);
     this.camera = new THREE.PerspectiveCamera(45,1,.1,200);
     this.camera.position.set(14,18,24);
     this.camera.lookAt(0,0,0);
@@ -1033,10 +1033,11 @@ class ThreeEngine {
     this.ptL.position.set(0,16,0); this.scene.add(this.ptL);
     const fl = new THREE.Mesh(
       new THREE.PlaneGeometry(80,80),
-      new THREE.MeshStandardMaterial({color:0x0a0c12,roughness:.95,metalness:.05})
+      new THREE.MeshStandardMaterial({roughness:.95,metalness:.05})
     );
     fl.rotation.x=-Math.PI/2; fl.position.y=-.02; fl.receiveShadow=true;
     this.scene.add(fl); this.floorMesh=fl;
+    this.paintTheme();
     const gc = store.isDark?0x181c28:0xdde1e7;
     this.grid=new THREE.GridHelper(80,40,gc,gc); this.scene.add(this.grid);
     this.dirLight=dL; this.maxR=60;
@@ -1049,6 +1050,13 @@ class ThreeEngine {
     new ResizeObserver(()=>{ this._sizeRenderer(); this._startAnimate(); }).observe(cwEl);
     document.addEventListener('visibilitychange', ()=>this._startAnimate());
     store.threeReady=true;
+  }
+
+  // background, fog and ground in the colours of the theme; the grid follows in setExtent
+  paintTheme() {
+    const bg=store.isDark?0x0c0e14:0xf0f2f5;
+    this.scene.background.setHex(bg); this.scene.fog.color.setHex(bg); this.renderer.setClearColor(bg,1);
+    this.floorMesh.material.color.setHex(store.isDark?0x0a0c12:0xa3a6ab);
   }
 
   _sizeRenderer() {
@@ -1195,10 +1203,7 @@ class ThreeEngine {
     const baseMat =new THREE.MeshStandardMaterial({color:store.isDark?0x1a2235:0xdde3ef,roughness:.8,metalness:.25});
     const pilMat  =new THREE.MeshStandardMaterial({color:store.isDark?0x2d3a52:0xc5cdd8,roughness:.7,metalness:.4});
     const shelfMat=new THREE.MeshStandardMaterial({color:store.isDark?0x22304a:0xcfd6e0,roughness:.9});
-    const bgCol=store.isDark?0x0c0e14:0xf0f2f5;
-    this.scene.background.setHex(bgCol);
-    this.scene.fog.color.setHex(bgCol);
-    this.renderer.setClearColor(bgCol,1);
+    this.paintTheme();
     this._mats={baseMat, pilMat, shelfMat};
     // slots by their X/Y when set, else on the row/column grid (slotPlaces), centred on the origin
     const lay=this.slotPlaces(slots);
@@ -1355,8 +1360,7 @@ class ThreeEngine {
     const THREE=window.THREE;
     this._clear();
     this.meshMap={}; this.blockMap={}; store.selKey=null;
-    const bgCol=store.isDark?0x0c0e14:0xf0f2f5;
-    this.scene.background.setHex(bgCol); this.scene.fog.color.setHex(bgCol); this.renderer.setClearColor(bgCol,1);
+    this.paintTheme();
     const {nodes, kids, root}=mapLayout(data), W=root._w, D=root._d;
     const TONE=store.isDark?[0x1d2a44,0x22324f,0x1a2438,0x253555]:[0xdfe7f3,0xd3deee,0xe8eef7,0xcbd7ea];
     const draw=(n, frame, depth)=>{
@@ -3186,7 +3190,7 @@ const BottomBar = defineComponent({
       <div id="wt-legend">
         <ColorBy/>
         <span v-for="x in legendItems()" :key="x.label" class="wt-li"><span class="wt-lb" :style="{background:x.color}"></span>{{x.label}}</span>
-        <span class="wt-li"><span class="wt-lb" style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18)"></span>Empty</span>
+        <span class="wt-li"><span class="wt-lb" style="background:var(--wt-card);border:1px solid var(--wt-text3)"></span>Empty</span>
       </div>
     </div>
   `,

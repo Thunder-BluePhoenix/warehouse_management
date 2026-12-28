@@ -163,6 +163,7 @@ class TestInsights(IntegrationTestCase):
 		self.assertFalse(frappe.db.exists("WMS Settings", demo.COMPANY))
 		for doctype, filters in {
 			"Warehouse": {"company": demo.COMPANY},
+			"Warehouse UOM Capacity": {"parent": ["like", f"%- {demo.ABBR}"]},
 			"Stock Ledger Entry": {"company": demo.COMPANY},
 			"Storage Bin": {"name": ["like", demo.PREFIX + "%"]},
 			"Storage Bin Movement": {"storage_bin": ["like", demo.PREFIX + "%"]},
