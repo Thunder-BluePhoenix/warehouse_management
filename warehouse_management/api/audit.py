@@ -374,12 +374,10 @@ def say(change):
 		return f"{what}: {before or '-'} → {after or '-'}"
 	line = f"{flt(change.get('qty')):g} x {change.get('item')}"
 	if change.get("expected") is not None:
-		line += _(" (expected {0})").format(f"{flt(change['expected']):g}")
-	places = [change.get("from"), change.get("to")]
-	if any(places):
-		line += (
-			": " + " → ".join(p or "-" for p in places) if all(places) else ": " + next(filter(None, places))
-		)
+		line += " " + _("(expected {0})").format(f"{flt(change['expected']):g}")
+	places = [p for p in (change.get("from"), change.get("to")) if p]
+	if places:
+		line += ": " + " → ".join(places)
 	for key in ("batch", "serials", "bundle"):
 		if change.get(key):
 			line += ", " + ", ".join(cstr(change[key]).split())

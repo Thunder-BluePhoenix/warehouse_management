@@ -53,18 +53,21 @@ class ExtrasCase(WMTestCase):
 
 class TestReturns(ExtrasCase):
 	def test_goods_come_back_against_their_delivery(self):
-		_f, _s, (a, b, bad) = self.floor_with_levels("_EX R", 3)
+		# ERPNext's default. Goods of two levels that go back to one must not count as an item typed twice.
+		frappe.db.set_single_value("Selling Settings", "allow_multiple_items", 0)
+		_f, _s, (a, b, bad, c) = self.floor_with_levels("_EX R", 4)
 		part = self.item("_EX Part")
 		box = self.item("_EX Boxed", uoms=[{"uom": "Box", "conversion_factor": 6}])
 		serial = self.item("_EX Serial", has_serial_no=1)
 		self.receive(part, a.name, qty=10)
+		self.receive(part, c.name, qty=10)
 		self.receive(box, a.name, qty=12)
 		self.receive(serial, a.name, qty=2, use_serial_batch_fields=1, serial_no="_EX-1\n_EX-2")
 		own = {"use_serial_batch_fields": 1, "serial_no": "_EX-1"}
 		note = self.ship(
 			[
 				(part, 2, a.name, {}),
-				(part, 3, a.name, {}),
+				(part, 3, c.name, {}),
 				(box, 2, a.name, {"uom": "Box", "conversion_factor": 6}),
 				(serial, 1, a.name, own),
 			]

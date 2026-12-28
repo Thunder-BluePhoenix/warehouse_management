@@ -178,6 +178,9 @@ def post(delivery_note: str, lines: str | list, reason: str | None = None):
 		doc.append("items", row)
 	doc.set_warehouse = None
 	doc.run_method("calculate_taxes_and_totals")
+	# Selling Settings can refuse an item that was typed twice. Here every row answers a row of the delivery,
+	# so two serial nos, or goods of two levels that go back to one, are no mistake.
+	doc.validate_for_duplicate_items = lambda: None
 	doc.insert()
 	doc.submit()
 	if reason:
