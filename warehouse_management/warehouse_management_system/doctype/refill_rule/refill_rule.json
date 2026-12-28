@@ -17,7 +17,14 @@
   "min_qty",
   "column_break_limits",
   "max_qty",
-  "refilling"
+  "refilling",
+  "shelf_section",
+  "sell_order",
+  "column_break_shelf",
+  "shelf_qty",
+  "checked_at",
+  "settled_at",
+  "floor_qty"
  ],
  "fields": [
   {
@@ -108,11 +115,58 @@
    "read_only": 1,
    "no_copy": 1,
    "description": "Some of a refill has arrived. The level stays on the list until it reaches its maximum."
+  },
+  {
+   "fieldname": "shelf_section",
+   "fieldtype": "Section Break",
+   "label": "Shelf in a Shop",
+   "description": "Used where WMS Settings has Stock per Shelf from Till Sales and the floor has a Till Sells From warehouse."
+  },
+  {
+   "fieldname": "sell_order",
+   "fieldtype": "Int",
+   "label": "Sells First",
+   "default": "0",
+   "description": "When an item is on several shelves, sales are taken off the lowest number first."
+  },
+  {
+   "fieldname": "column_break_shelf",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "shelf_qty",
+   "fieldtype": "Float",
+   "label": "On the Shelf at the Last Check or Refill",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "checked_at",
+   "fieldtype": "Datetime",
+   "label": "Last Checked",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "settled_at",
+   "fieldtype": "Datetime",
+   "label": "Worked Out From",
+   "read_only": 1,
+   "no_copy": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "floor_qty",
+   "fieldtype": "Float",
+   "label": "Shop Floor Stock Then",
+   "read_only": 1,
+   "no_copy": 1,
+   "hidden": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-24 13:30:00.000000",
+ "modified": "2026-12-28 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "Refill Rule",

@@ -1,4 +1,4 @@
-/* WMS Scan: put away, move totes, refill, pick, sort, pack, hand over to couriers, take back returns, count, look up history, report a problem and open the map by
+/* WMS Scan: put away, move totes, refill, pick, sort, pack, hand over to couriers, take back returns, count, check shop shelves, look up history, report a problem and open the map by
    scanning; with a practice mode on demo stock. Works with a hardware scanner (types the code and
    presses Enter) or the phone camera (the scan icon in the input). All the rules run on the server. */
 frappe.pages["wms-scan"].on_page_load = function (wrapper) {
@@ -22,6 +22,7 @@ const TOOLS_API = "warehouse_management.api.tools.";
 const OFFLINE_API = "warehouse_management.api.offline.";
 const RETURNS_API = "warehouse_management.api.returns.";
 const COURIERS_API = "warehouse_management.api.couriers.";
+const SHOP_API = "warehouse_management.api.shop.";
 const YARD_API = "warehouse_management.api.yard.";
 const PRACTICE_API = "warehouse_management.api.practice.";
 
@@ -120,8 +121,9 @@ class WmsScan {
 			get_query: () => ({ filters: { is_group: 1, disabled: 0, ...this.demo_only() } }),
 			change: () =>
 				((
-					{ count: this.load_count, tasks: this.load_todo }[this.mode] ||
-					this.load_refill
+					{ count: this.load_count, tasks: this.load_todo, shelf: this.load_checks }[
+						this.mode
+					] || this.load_refill
 				).call(this)),
 		});
 
@@ -382,6 +384,7 @@ class WmsScan {
 			...(on.couriers ? [{ value: "couriers", label: __("Courier parcels") }] : []),
 			...(on.returns ? [{ value: "returns", label: __("Take back a return") }] : []),
 			{ value: "count", label: __("Count") },
+			...(on.shelf ? [{ value: "shelf", label: __("Check a shelf") }] : []),
 			...(on.production ? [{ value: "production", label: __("Issue to production") }] : []),
 			...(on.tools ? [{ value: "tools", label: __("Lend or take back") }] : []),
 			...(on.vehicle ? [{ value: "vehicle", label: __("Vehicle") }] : []),
@@ -433,6 +436,7 @@ class WmsScan {
 			couriers: "enable_courier_labels",
 			vehicle: "enable_vehicle_yard",
 			production: "enable_production_issue",
+			shelf: "enable_shelf_stock",
 			suggest: "enable_count_suggestions", // part of the Count task
 			practice: "enable_practice_mode", // a switch over every task
 		};
@@ -558,6 +562,8 @@ class WmsScan {
 			if (!next) return [__("Everything has its box: press Close Box on each.")];
 			return [__("Take one from the trolley and scan it."), next.batch_no || next.item_code];
 		}
+		if (this.mode === "shelf")
+			return [__("Press Start on a shelf, type what stands there, then press Save Shelf.")];
 		if (this.mode === "pack") {
 			if (!this.pack) return [__("Choose the Delivery Note of a pick you finished.")];
 			const next = this.pack.rows.find((r) => r.packed + r.in_package < r.qty);
@@ -638,6 +644,8 @@ class WmsScan {
 		this.pick = null; // pick: rows from the server
 		this.count = null; // count: rows as a counter sees them (no expected quantities)
 		this.due = null; // count: the levels to count next
+		this.checks = null; // shelf: the shelves to check next
+		this.shelf = null; // shelf: the open one and what belongs on it
 		this.pack = null; // pack: delivery lines and the open package
 		this.refill = null; // refill: the moves to do
 		this.hand = null; // refill: what was taken and waits for its picking level
@@ -669,7 +677,7 @@ class WmsScan {
 		this.count_field.$wrapper.toggle(mode === "count");
 		this.pack_field.$wrapper.toggle(mode === "pack");
 		this.area_field.$wrapper.toggle(
-			["refill", "tasks"].includes(mode) ||
+			["refill", "tasks", "shelf"].includes(mode) ||
 				(mode === "count" && !!(this.on && this.on.suggest))
 		);
 		this.work_field.$wrapper.toggle(mode === "production");
@@ -695,6 +703,9 @@ class WmsScan {
 		} else if (mode === "count") {
 			this.page.set_primary_action(__("Send for Approval"), () => this.send_count());
 			this.load_count();
+		} else if (mode === "shelf") {
+			this.page.set_primary_action(__("Save Shelf"), () => this.save_shelf());
+			this.load_checks();
 		} else if (mode === "refill") {
 			this.page.set_primary_action(__("Refresh"), () => this.load_refill());
 			this.load_refill();
@@ -1636,7 +1647,7 @@ class WmsScan {
 				(m) => `<div class="wms-row">
 					<div><b>${esc(m.item_code)}</b> ${esc(m.item_name || "")}
 					<div class="text-muted">${esc(m.target)}: ${__(
-					"not enough free stock in this building"
+					"not enough free stock to refill it from"
 				)}</div></div>
 					<div class="wms-count text-danger">${__("{0} short", [m.missing])}</div>
 				</div>`
@@ -1960,6 +1971,122 @@ class WmsScan {
 		dialog.confirm_dialog = false; // a stray scan ends with Enter and must not answer Yes
 	}
 
+	// ── check a shop shelf (api/shop.py) ────────────────
+	async load_checks() {
+		if (this.mode !== "shelf") return;
+		this.shelf = null;
+		const r = await frappe.call({
+			method: SHOP_API + "suggest_checks",
+			args: { warehouse: this.area() },
+		});
+		if (this.mode !== "shelf") return;
+		this.checks = r.message;
+		this.render();
+		this.focus();
+	}
+
+	async open_shelf(warehouse) {
+		const r = await frappe.call({ method: SHOP_API + "get_shelf", args: { warehouse } });
+		this.shelf = { warehouse, rows: r.message };
+		this.render();
+		this.focus();
+	}
+
+	async on_shelf(s) {
+		if (s.kind === "location") {
+			if (this.shelf && this.shelf.rows.some((r) => r.qty != null))
+				return this.fail(__("Save this shelf first."));
+			return this.open_shelf(s.warehouse);
+		}
+		if (!this.shelf) return this.fail(__("Scan the shelf first."));
+		const row = this.shelf.rows.find((r) => r.item_code === s.item_code);
+		if (!row)
+			return this.fail(__("{0} does not belong on this shelf.", [s.item_code || s.code]));
+		row.qty = (row.qty || 0) + (this.qty.get_value() || 1);
+		this.qty.set_value(1);
+		frappe.utils.play_sound("click");
+	}
+
+	save_shelf() {
+		if (!this.shelf) return this.fail(__("Scan the shelf first."));
+		const { warehouse, rows } = this.shelf;
+		const left = rows.filter((r) => r.qty == null).length;
+		const save = async () => {
+			const r = await frappe.call({
+				method: SHOP_API + "check_shelf",
+				args: {
+					warehouse,
+					counts: Object.fromEntries(rows.map((r) => [r.item_code, r.qty || 0])),
+				},
+				freeze: true,
+			});
+			frappe.utils.play_sound("submit");
+			frappe.show_alert({ message: __("{0} is checked", [warehouse]), indicator: "green" });
+			const extra = r.message.too_many;
+			if (extra.length)
+				frappe.msgprint({
+					title: __("More than the books say"),
+					indicator: "orange",
+					message:
+						__(
+							"The shelves hold more of these than ERPNext has here. Count the stock:"
+						) +
+						"<br>" +
+						extra
+							.map((x) =>
+								__("{0}: {1} on the shelves, {2} in ERPNext", [
+									`<b>${frappe.utils.escape_html(x.item_code)}</b>`,
+									x.shelves,
+									x.book,
+								])
+							)
+							.join("<br>"),
+				});
+			await this.load_checks();
+		};
+		if (!left) return save();
+		const dialog = frappe.confirm(
+			__("{0} item(s) were not counted. Save them as zero?", [left]),
+			save
+		);
+		dialog.confirm_dialog = false; // a stray scan ends with Enter and must not answer Yes
+	}
+
+	render_shelf(esc) {
+		if (this.shelf)
+			return [
+				__("At {0}: type how many there are, or scan each item", [
+					`<b>${esc(this.shelf.warehouse)}</b>`,
+				]),
+				this.shelf.rows
+					.map(
+						(r, i) => `<div class="wms-row ${r.qty == null ? "" : "done"}">
+					<div><b>${esc(r.item_name || r.item_code)}</b>
+					<div class="text-muted">${esc(r.item_code)}</div></div>
+					<input class="form-control wms-shelf-qty" data-shelf-qty="${i}" type="number" min="0" inputmode="decimal"
+						value="${r.qty == null ? "" : r.qty}" aria-label="${esc(__("Qty of {0}", [r.item_code]))}">
+				</div>`
+					)
+					.join(""),
+			];
+		if (!this.checks) return [__("Scan a shelf"), ""];
+		return [
+			this.checks.length
+				? __("Scan a shelf, or start with one of these")
+				: __("No shelf has a plan yet: make Refill Rules for it"),
+			this.checks
+				.map(
+					(c) => `<div class="wms-row"><div><b>${esc(c.place)}</b>
+					<div class="text-muted">${
+						c.checked ? __("Last checked {0}", [esc(c.checked)]) : __("Never checked")
+					}</div></div>
+					<button class="btn btn-sm btn-default" data-shelf="${esc(c.warehouse)}"
+						aria-label="${esc(__("Check {0}", [c.place]))}">${__("Start")}</button></div>`
+				)
+				.join(""),
+		];
+	}
+
 	// ── show on the map ────────────────────────────────
 	async on_see(s) {
 		const r = await frappe.call({ method: WMS_API + "see", args: { code: s.code } });
@@ -2095,7 +2222,7 @@ class WmsScan {
 			[prompt, list] = this.render_tools(esc);
 		} else if (this.mode === "production") {
 			[prompt, list] = this.render_production(esc);
-		} else if (["returns", "couriers", "vehicle"].includes(this.mode)) {
+		} else if (["returns", "couriers", "vehicle", "shelf"].includes(this.mode)) {
 			[prompt, list] = this["render_" + this.mode](esc);
 		} else if (this.mode === "putaway") {
 			prompt = this.item
@@ -2255,6 +2382,18 @@ class WmsScan {
 			.find("[data-close]")
 			.on("click", (e) => this.close_box($(e.currentTarget).attr("data-close")));
 		$list
+			.find("[data-shelf]")
+			.on("click", (e) => this.open_shelf($(e.currentTarget).attr("data-shelf")));
+		$list.find("[data-shelf-qty]").on("change", (e) => {
+			let v = e.currentTarget.value;
+			if (flt(v) >= 1e7) {
+				e.currentTarget.value = v = ""; // a scanner typed its code here
+				this.fail(__("That was a code, not a quantity: scan it in the box above."));
+			}
+			this.shelf.rows[+$(e.currentTarget).attr("data-shelf-qty")].qty =
+				v === "" ? null : Math.max(0, flt(v));
+		});
+		$list
 			.find("[data-count]")
 			.on("click", (e) => this.start_count($(e.currentTarget).attr("data-count")));
 		$list
@@ -2298,6 +2437,7 @@ class WmsScan {
 			.wms-scan .wms-row.done { opacity: .55; }
 			.wms-scan .wms-put { font-size: 22px; line-height: 1.5; }
 			.wms-scan .wms-box { font-size: 24px; font-weight: 700; min-width: 32px; text-align: center; }
+			.wms-scan .wms-shelf-qty { width: 96px; height: 42px; font-size: 18px; text-align: right; }
 			.wms-scan .wms-count { font-weight: 600; white-space: nowrap; }
 		</style>`).appendTo("head");
 	}

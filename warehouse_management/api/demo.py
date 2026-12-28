@@ -1,12 +1,14 @@
-"""The demo warehouse: a small rack hall with stock that shows every feature. It lives in its own company, so the
+"""The demo: a small rack hall with stock that shows every feature, and a store that is filled from it. It lives in its own company, so the
 site's own stock, accounts and settings are never touched, and removing it removes that company only."""
 
+import random
 from contextlib import contextmanager
 
 import frappe
 from frappe import _
 from frappe.utils import add_days, cint, nowdate
 
+from warehouse_management.api import demo_shop
 from warehouse_management.api.warehouse_3d import _create_locations, _location_plan
 from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import settings_for
 
@@ -94,6 +96,7 @@ def create_demo():
 			_stock()
 			_orders()
 			_problems(user)
+			demo_shop.build(COMPANY, _root(), PREFIX, _hsn(), _group())
 		finally:
 			frappe.flags.mute_messages = False
 	return {
@@ -125,9 +128,7 @@ def _company():
 
 
 def _layout(company):
-	root = frappe.db.get_value(
-		"Warehouse", {"company": company, "is_group": 1, "parent_warehouse": ["in", ["", None]]}
-	)
+	root = _root()
 	settings = frappe.get_doc(
 		doctype="WMS Settings",
 		settings_name=COMPANY,
@@ -204,6 +205,23 @@ def _layout(company):
 	return building.name
 
 
+def _root():
+	return frappe.db.get_value(
+		"Warehouse", {"company": COMPANY, "is_group": 1, "parent_warehouse": ["in", ["", None]]}
+	)
+
+
+def _group():
+	return frappe.db.get_value("Item Group", {"is_group": 0}, "name")
+
+
+def _hsn():
+	"""India Compliance insists on a tax code; any machinery code will do for a demo."""
+	return frappe.get_meta("Item").has_field("gst_hsn_code") and frappe.db.get_value(
+		"GST HSN Code", {"name": ["like", "84______"]}, "name"
+	)
+
+
 def _tote(number):
 	return f"{PREFIX}TOTE-{number}"
 
@@ -213,12 +231,9 @@ def _level(name):
 
 
 def _stock():
-	group = frappe.db.get_value("Item Group", {"is_group": 0}, "name")
+	group = _group()
 	batches = cint(frappe.db.get_single_value("Stock Settings", "enable_serial_and_batch_no_for_item"))
-	# India Compliance insists on a tax code; any machinery code will do for a demo
-	hsn = frappe.get_meta("Item").has_field("gst_hsn_code") and frappe.db.get_value(
-		"GST HSN Code", {"name": ["like", "84______"]}, "name"
-	)
+	hsn = _hsn()
 	for code, (name, rate, kg, batched) in ITEMS.items():
 		item = frappe.get_doc(
 			doctype="Item",
@@ -354,17 +369,45 @@ def remove_demo():
 			"Storage Bin Movement", {"storage_bin": ["in", totes or [""]]}
 		)  # it names no company
 		frappe.delete_doc("Company", COMPANY)
-		items = frappe.get_all("Item", {"name": ["in", [PREFIX + code for code in ITEMS]]}, pluck="name")
+		codes = [PREFIX + code for code in ITEMS] + demo_shop.item_names(PREFIX)
+		there = set(frappe.get_all("Item", {"name": ["in", codes]}, pluck="name"))
+		items = [code for code in codes if code in there]  # variants go before their template
 		for batch in frappe.get_all("Batch", {"item": ["in", items or [""]]}, pluck="name"):
 			frappe.delete_doc("Batch", batch)
 		for item in items:
 			frappe.delete_doc("Item", item)
 		for name in frappe.get_all(
-			"Customer", {"name": ["in", [_customer(name) for name in ORDERS]]}, pluck="name"
+			"Customer",
+			{"name": ["in", [_customer(name) for name in (*ORDERS, demo_shop.WALK_IN)]]},
+			pluck="name",
 		):
 			frappe.delete_doc("Customer", name)
-		frappe.delete_doc("WMS Settings", COMPANY, ignore_missing=True)
+		for name in (COMPANY, demo_shop.STORE, demo_shop.MARKET):
+			frappe.delete_doc("WMS Settings", name, ignore_missing=True)
+		for name in (demo_shop.SIZE, demo_shop.COLOUR):
+			frappe.delete_doc("Item Attribute", name, ignore_missing=True)
 	return {"removed": True}
+
+
+@frappe.whitelist(methods=["POST"])
+def demo_sale():
+	"""A customer buys something at one of the demo store's tills, to show the shelves light up."""
+	with _full_rights():
+		if not frappe.db.exists("Company", COMPANY):
+			frappe.throw(_("There is no demo warehouse. Create it first."))
+		tills = [_level(till) for _n, till, _z in demo_shop.FLOORS.values()]
+		stock = frappe.get_all(
+			"Bin", {"warehouse": ["in", tills], "actual_qty": [">", 3]}, ["item_code", "warehouse"]
+		)
+		if not stock:
+			frappe.throw(_("The demo store is sold out. Remove the demo and create it again."))
+		till = random.choice(stock).warehouse
+		mine = [b.item_code.removeprefix(PREFIX) for b in stock if b.warehouse == till]
+		lines = [(code, random.randint(1, 3)) for code in random.sample(mine, min(3, len(mine)))]
+		demo_shop.sell(COMPANY, PREFIX, till, lines)
+	return ", ".join(
+		f"{frappe.get_cached_value('Item', PREFIX + code, 'item_name')} \u00d7 {qty}" for code, qty in lines
+	)
 
 
 @frappe.whitelist()

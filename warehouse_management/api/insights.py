@@ -8,6 +8,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, date_diff, flt, fmt_money, getdate, now_datetime, nowdate
 
+from warehouse_management.api.shop import gaps_view, sales_view
 from warehouse_management.api.warehouse_3d import (
 	_capacities,
 	_floor_bounds,
@@ -36,7 +37,10 @@ VIEW_FLAGS = {
 	"Count Progress": "enable_count_view",
 	"Free to Sell": "enable_sellable_view",
 	"Vehicle Status": "enable_vehicle_yard",
+	"Sales": "enable_sales_view",
+	"Missing from Shelves": "enable_shelf_gaps",
 }
+SHELF_VIEWS = {"Sales", "Missing from Shelves"}  # these need Stock per Shelf from Till Sales as well
 ROWS = 50  # worst cases listed per Health Check section; the count covers all of them
 
 
@@ -52,7 +56,9 @@ def views_for(settings):
 	return [
 		view
 		for view, flag in VIEW_FLAGS.items()
-		if cint(settings.get(flag)) and (view != "Stock Value" or can_see_value(settings))
+		if cint(settings.get(flag))
+		and (view != "Stock Value" or can_see_value(settings))
+		and (view not in SHELF_VIEWS or cint(settings.get("enable_shelf_stock")))
 	]
 
 
@@ -423,6 +429,8 @@ _VIEWS = {
 	"Count Progress": _count_progress,
 	"Free to Sell": _sellable,
 	"Vehicle Status": _vehicles,
+	"Sales": sales_view,
+	"Missing from Shelves": gaps_view,
 }
 
 

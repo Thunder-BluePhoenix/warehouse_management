@@ -1,7 +1,18 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from warehouse_management.api import demo, history, insights, owners, practice, problems, refill, scan, wave
+from warehouse_management.api import (
+	demo,
+	history,
+	insights,
+	owners,
+	practice,
+	problems,
+	refill,
+	scan,
+	shop,
+	wave,
+)
 from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import settings_for
 
 
@@ -62,7 +73,9 @@ class TestInsights(IntegrationTestCase):
 		self.assertEqual({r["warehouse"][:4] for r in self.check("idle")["rows"]}, {"C104", "C105", "C205"})
 		self.assertEqual([r["bad"] for r in self.check("expiry")["rows"]], [True, False])
 		self.assertEqual({r["warehouse"][:4] for r in self.check("overfull")["rows"]}, {"A101", "B101"})
-		self.assertEqual(self.check("counts")["count"], 16)  # two of them hold only a tote
+		self.assertEqual(
+			self.check("counts")["count"], 16 + 32
+		)  # two in the rack hall hold only a tote; 32 are in the store's basement
 		self.assertTrue(all(r["floor"] and r["slot"] for r in self.check("counts")["rows"]))
 
 	def test_refills(self):
@@ -127,6 +140,18 @@ class TestInsights(IntegrationTestCase):
 		(hall,) = owners.get_owners(self.building)["areas"]
 		self.assertEqual((hall["person"], hall["problems"]), ("System Manager", 2))
 
+	def test_demo_store(self):
+		store = f"Demo Store - {demo.ABBR}"
+		frappe.set_user("Administrator")
+		self.assertTrue(shop.get_gaps(store)["rows"])
+		self.assertTrue(shop.get_sizes(store)["rows"])
+		before = shop.get_live(store)
+		self.assertGreater(before["count"], 0)
+		frappe.set_user("wms-system-manager@example.com")
+		demo.demo_sale()
+		frappe.set_user("Administrator")
+		self.assertGreater(shop.get_live(store)["count"], before["count"])
+
 	def test_practice(self):
 		main = settings_for()
 
@@ -177,5 +202,8 @@ class TestInsights(IntegrationTestCase):
 			"Packing Slip Item": {"item_code": ["like", demo.PREFIX + "%"]},
 			"Item": {"name": ["like", demo.PREFIX + "%"]},
 			"Batch": {"name": ["like", demo.PREFIX + "%"]},
+			"Sales Invoice": {"company": demo.COMPANY},
+			"WMS Settings": {"name": ["like", "WMS Demo%"]},
+			"Item Attribute": {"name": ["like", "Demo %"]},
 		}.items():
 			self.assertFalse(frappe.db.exists(doctype, filters), doctype)

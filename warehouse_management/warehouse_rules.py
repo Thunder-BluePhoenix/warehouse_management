@@ -21,8 +21,16 @@ INCOMING = {
 
 
 def set_area(doc, method=None):
-	"""Warehouse.validate: area of a floor area (e.g. a scrap pile) from its length and breadth."""
+	"""Warehouse.validate: area of a floor area (e.g. a scrap pile) from its length and breadth, and a till's warehouse."""
 	doc.wt_area = flt(doc.get("wt_length")) * flt(doc.get("wt_breadth")) or None
+	if till := doc.get("wt_sells_from"):
+		w = frappe.db.get_value("Warehouse", till, ["is_group", "company"], as_dict=True)
+		if not w or w.is_group or w.company != doc.company or till == doc.name:
+			frappe.throw(
+				_("Till Sells From must be a warehouse of {0} that holds stock, not a group.").format(
+					doc.company
+				)
+			)
 
 
 def validate_storage_rules(doc, method=None):

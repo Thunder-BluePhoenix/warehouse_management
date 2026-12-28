@@ -35,6 +35,8 @@
   "column_break_view_3d",
   "serial_no_fields",
   "features_tab",
+  "place_section",
+  "store_type",
   "color_by_section",
   "enable_color_by",
   "color_by_default",
@@ -47,11 +49,25 @@
   "enable_count_view",
   "enable_sellable_view",
   "sellable_counts_holds",
+  "enable_sales_view",
   "bins_section",
   "enable_bin_view",
   "column_break_bins",
   "bin_view_shows",
   "bin_view_first",
+  "shop_section",
+  "enable_shop_look",
+  "shop_colour",
+  "shop_logo",
+  "enable_stacked_floors",
+  "stacked_first",
+  "column_break_shop",
+  "enable_shelf_stock",
+  "refill_from",
+  "enable_shelf_gaps",
+  "enable_size_grid",
+  "size_attribute",
+  "enable_live_sales",
   "health_section",
   "enable_health_check",
   "column_break_health",
@@ -64,6 +80,7 @@
   "expiry_days",
   "traffic_days",
   "count_progress_days",
+  "sales_days",
   "column_break_limits",
   "safety_heavy_kg",
   "safety_high_level",
@@ -390,6 +407,19 @@
    "label": "Features"
   },
   {
+   "fieldname": "place_section",
+   "fieldtype": "Section Break",
+   "label": "Type of Place"
+  },
+  {
+   "fieldname": "store_type",
+   "fieldtype": "Select",
+   "label": "Type of Place",
+   "options": "Warehouse\nSupermarket\nClothing Store\nOther Shop\nMall",
+   "default": "Warehouse",
+   "description": "Choosing one ticks the features and names that suit it; change any of them afterwards. A warehouse and a shop each get their own WMS Settings, set on their building, floor or zone."
+  },
+  {
    "fieldname": "color_by_section",
    "fieldtype": "Section Break",
    "label": "Map Colours",
@@ -406,7 +436,7 @@
    "fieldname": "color_by_default",
    "fieldtype": "Select",
    "label": "Colour the Map By",
-   "options": "Fill\nStock Value\nSafety\nTraffic\nIdle Stock\nExpiry\nCount Progress\nFree to Sell\nVehicle Status",
+   "options": "Fill\nStock Value\nSafety\nTraffic\nIdle Stock\nExpiry\nCount Progress\nFree to Sell\nVehicle Status\nSales\nMissing from Shelves",
    "default": "Fill",
    "depends_on": "eval:doc.enable_color_by",
    "description": "What the map opens with. Used only if that view is enabled."
@@ -477,6 +507,14 @@
    "depends_on": "eval:doc.enable_color_by && doc.enable_sellable_view"
   },
   {
+   "fieldname": "enable_sales_view",
+   "fieldtype": "Check",
+   "label": "Enable Sales",
+   "default": "0",
+   "depends_on": "eval:doc.enable_color_by && doc.enable_shelf_stock",
+   "description": "How much each shelf sells."
+  },
+  {
    "fieldname": "bins_section",
    "fieldtype": "Section Break",
    "label": "Small Bins in 2D"
@@ -506,6 +544,97 @@
    "label": "Open 2D with It",
    "default": "0",
    "depends_on": "enable_bin_view"
+  },
+  {
+   "fieldname": "shop_section",
+   "fieldtype": "Section Break",
+   "label": "Shops"
+  },
+  {
+   "fieldname": "enable_shop_look",
+   "fieldtype": "Check",
+   "label": "Enable the Shop Look",
+   "default": "0",
+   "description": "The map shows shelves, clothes rails, fridges, tills and coloured departments instead of racks. Choose the fixture on each slot."
+  },
+  {
+   "fieldname": "shop_colour",
+   "fieldtype": "Color",
+   "label": "Shop Colour",
+   "depends_on": "enable_shop_look",
+   "description": "For the signs and the entrance."
+  },
+  {
+   "fieldname": "shop_logo",
+   "fieldtype": "Attach Image",
+   "label": "Shop Logo",
+   "depends_on": "enable_shop_look",
+   "description": "On the sign over the entrance."
+  },
+  {
+   "fieldname": "enable_stacked_floors",
+   "fieldtype": "Check",
+   "label": "Enable Stacked Floors",
+   "default": "0",
+   "description": "The map of a building can show its floors one above the other, by Floor Number."
+  },
+  {
+   "fieldname": "stacked_first",
+   "fieldtype": "Check",
+   "label": "Open Buildings Stacked",
+   "default": "0",
+   "depends_on": "enable_stacked_floors"
+  },
+  {
+   "fieldname": "column_break_shop",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_shelf_stock",
+   "fieldtype": "Check",
+   "label": "Enable Stock per Shelf from Till Sales",
+   "default": "0",
+   "description": "The till sells from one warehouse (Till Sells From, on the floor or the department). What each shelf has left is worked out from the Refill Rules, the last shelf check and what was sold since."
+  },
+  {
+   "fieldname": "refill_from",
+   "fieldtype": "Link",
+   "label": "Refill From",
+   "options": "Warehouse",
+   "depends_on": "eval:doc.enable_replenishment || doc.enable_shelf_stock",
+   "description": "Also bring refills from this warehouse, for example the main warehouse of the shop. Empty = only from the same building."
+  },
+  {
+   "fieldname": "enable_shelf_gaps",
+   "fieldtype": "Check",
+   "label": "Enable Missing from the Shelves",
+   "default": "0",
+   "depends_on": "enable_shelf_stock",
+   "description": "A list, and a map colour, of what is gone from its shelf but still in stock elsewhere."
+  },
+  {
+   "fieldname": "enable_size_grid",
+   "fieldtype": "Check",
+   "label": "Enable the Size Grid",
+   "default": "0",
+   "depends_on": "enable_shelf_stock",
+   "description": "Sizes and colours of each item with variants: on the shelves and behind them."
+  },
+  {
+   "fieldname": "size_attribute",
+   "fieldtype": "Link",
+   "label": "Size Attribute",
+   "options": "Item Attribute",
+   "depends_on": "eval:doc.enable_shelf_stock && doc.enable_size_grid",
+   "description": "The attribute shown across the grid. Empty = Size."
+  },
+  {
+   "fieldname": "enable_live_sales",
+   "fieldtype": "Check",
+   "label": "Enable Live Sales",
+   "default": "0",
+   "depends_on": "enable_shelf_stock",
+   "description": "Shelves light up as the tills sell, also on the wall screen. Amounts are shown only to the roles that see stock value."
   },
   {
    "fieldname": "health_section",
@@ -558,7 +687,7 @@
    "fieldname": "limits_section",
    "fieldtype": "Section Break",
    "label": "Limits and Access",
-   "depends_on": "eval:doc.enable_color_by || doc.enable_health_check || doc.enable_count_suggestions || doc.enable_wall_screen || doc.enable_slotting || doc.enable_space_cost || doc.enable_bank_report"
+   "depends_on": "eval:doc.enable_color_by || doc.enable_health_check || doc.enable_count_suggestions || doc.enable_wall_screen || doc.enable_slotting || doc.enable_space_cost || doc.enable_bank_report || doc.enable_live_sales"
   },
   {
    "fieldname": "idle_days",
@@ -592,6 +721,13 @@
    "fieldtype": "Int",
    "label": "Count Progress Period (Days)",
    "non_negative": 1
+  },
+  {
+   "fieldname": "sales_days",
+   "fieldtype": "Int",
+   "label": "Sales Period (Days)",
+   "default": "30",
+   "depends_on": "eval:doc.enable_sales_view"
   },
   {
    "fieldname": "column_break_limits",
@@ -628,7 +764,7 @@
    "fieldtype": "Table MultiSelect",
    "label": "Roles That See Stock Value Here",
    "options": "Has Role",
-   "depends_on": "eval:doc.enable_money_view || doc.enable_health_check || doc.enable_space_cost || doc.enable_bank_report",
+   "depends_on": "eval:doc.enable_money_view || doc.enable_health_check || doc.enable_space_cost || doc.enable_bank_report || doc.enable_live_sales || doc.enable_sales_view",
    "description": "For Money View and the Health Check. Empty means Stock Manager and System Manager. ERPNext's own reports and the level's stock list keep their own permissions."
   },
   {
@@ -1087,7 +1223,7 @@
    "label": "Enable Ask on WhatsApp",
    "default": "0",
    "depends_on": "is_default",
-   "description": "“Where is item X?” is answered with quantity and location. Needs your own WhatsApp Business account."
+   "description": "\u201cWhere is item X?\u201d is answered with quantity and location. Needs your own WhatsApp Business account."
   },
   {
    "fieldname": "whatsapp_people",
@@ -1153,7 +1289,7 @@
   {
    "fieldname": "bay_area",
    "fieldtype": "Float",
-   "label": "Bay Size Without Measurements (m²)",
+   "label": "Bay Size Without Measurements (m\u00b2)",
    "default": "1.5",
    "non_negative": 1,
    "depends_on": "eval:doc.enable_space_cost || doc.enable_space_rent",
@@ -1176,7 +1312,7 @@
   {
    "fieldname": "rent_smallest_area",
    "fieldtype": "Float",
-   "label": "Smallest Area to Show (m²)",
+   "label": "Smallest Area to Show (m\u00b2)",
    "non_negative": 1,
    "depends_on": "enable_space_rent"
   },
@@ -1594,7 +1730,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-26 10:00:00.000000",
+ "modified": "2026-12-28 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",
