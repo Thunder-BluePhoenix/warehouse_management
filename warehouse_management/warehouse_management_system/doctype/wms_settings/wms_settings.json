@@ -68,6 +68,14 @@
   "enable_size_grid",
   "size_attribute",
   "enable_live_sales",
+  "shelf_truth_section",
+  "learn_shelves",
+  "enable_shelf_tags",
+  "column_break_truth",
+  "enable_loss_watch",
+  "loss_days",
+  "loss_reasons",
+  "enable_shelf_devices",
   "health_section",
   "enable_health_check",
   "column_break_health",
@@ -413,11 +421,11 @@
   },
   {
    "fieldname": "store_type",
-   "fieldtype": "Select",
+   "fieldtype": "Link",
    "label": "Type of Place",
-   "options": "Warehouse\nSupermarket\nClothing Store\nOther Shop\nMall",
+   "options": "Place Type",
    "default": "Warehouse",
-   "description": "Choosing one ticks the features and names that suit it; change any of them afterwards. A warehouse and a shop each get their own WMS Settings, set on their building, floor or zone."
+   "description": "Choosing one ticks the features and names that suit it; change any of them afterwards. Nothing suits? Make your own Place Type. A warehouse and a shop each get their own WMS Settings, set on their building, floor or zone."
   },
   {
    "fieldname": "color_by_section",
@@ -436,7 +444,7 @@
    "fieldname": "color_by_default",
    "fieldtype": "Select",
    "label": "Colour the Map By",
-   "options": "Fill\nStock Value\nSafety\nTraffic\nIdle Stock\nExpiry\nCount Progress\nFree to Sell\nVehicle Status\nSales\nMissing from Shelves",
+   "options": "Fill\nStock Value\nSafety\nTraffic\nIdle Stock\nExpiry\nCount Progress\nFree to Sell\nVehicle Status\nSales\nMissing from Shelves\nLosses",
    "default": "Fill",
    "depends_on": "eval:doc.enable_color_by",
    "description": "What the map opens with. Used only if that view is enabled."
@@ -618,7 +626,7 @@
    "label": "Enable the Size Grid",
    "default": "0",
    "depends_on": "enable_shelf_stock",
-   "description": "Sizes and colours of each item with variants: on the shelves and behind them."
+   "description": "Every variant of an item in one table, on the shelves and behind them: sizes and colours, or any other attributes."
   },
   {
    "fieldname": "size_attribute",
@@ -626,7 +634,7 @@
    "label": "Size Attribute",
    "options": "Item Attribute",
    "depends_on": "eval:doc.enable_shelf_stock && doc.enable_size_grid",
-   "description": "The attribute shown across the grid. Empty = Size."
+   "description": "The attribute shown across the grid: size, storage, voltage, strength, any one. Empty = Size."
   },
   {
    "fieldname": "enable_live_sales",
@@ -635,6 +643,61 @@
    "default": "0",
    "depends_on": "enable_shelf_stock",
    "description": "Shelves light up as the tills sell, also on the wall screen. Amounts are shown only to the roles that see stock value."
+  },
+  {
+   "fieldname": "shelf_truth_section",
+   "fieldtype": "Section Break",
+   "label": "Which Shelf, and What Went Missing",
+   "depends_on": "enable_shelf_stock",
+   "description": "A till says what was sold, not from which shelf, and it never sees a theft. These find out."
+  },
+  {
+   "fieldname": "learn_shelves",
+   "fieldtype": "Check",
+   "label": "Learn Which Shelf Sells",
+   "default": "0",
+   "description": "When an item is on several shelves, each check shows how much every one of them really sold. Sales are shared out like that, in place of emptying the first shelf first."
+  },
+  {
+   "fieldname": "enable_shelf_tags",
+   "fieldtype": "Check",
+   "label": "Enable Shelf Tags",
+   "default": "0",
+   "description": "A barcode of its own for an item on one shelf, printed from the Refill Rule. Scanned at the till, it tells exactly which shelf the piece came from."
+  },
+  {
+   "fieldname": "column_break_truth",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_loss_watch",
+   "fieldtype": "Check",
+   "label": "Enable Losses and Theft Watch",
+   "default": "0",
+   "description": "Keeps what each shelf check finds missing, with a reason, as a list and a map colour. Also points at goods that suddenly stopped selling: often the shelf is empty although the books say no."
+  },
+  {
+   "fieldname": "loss_days",
+   "fieldtype": "Int",
+   "label": "Look Back (Days)",
+   "default": "90",
+   "non_negative": 1,
+   "depends_on": "enable_loss_watch"
+  },
+  {
+   "fieldname": "loss_reasons",
+   "fieldtype": "Small Text",
+   "label": "Reasons",
+   "default": "Not known\nBroken\nExpired\nUsed in the shop\nStolen\nSold without a scan",
+   "depends_on": "enable_loss_watch",
+   "description": "One per line. The first is used until somebody chooses another."
+  },
+  {
+   "fieldname": "enable_shelf_devices",
+   "fieldtype": "Check",
+   "label": "Enable Shelf Sensors and Exit Gates",
+   "default": "0",
+   "description": "Weighing shelves, RFID readers or cameras report what stands on a shelf, and a gate reports serial nos that leave without being sold. Each one is a Shelf Device."
   },
   {
    "fieldname": "health_section",
@@ -1223,7 +1286,7 @@
    "label": "Enable Ask on WhatsApp",
    "default": "0",
    "depends_on": "is_default",
-   "description": "\u201cWhere is item X?\u201d is answered with quantity and location. Needs your own WhatsApp Business account."
+   "description": "“Where is item X?” is answered with quantity and location. Needs your own WhatsApp Business account."
   },
   {
    "fieldname": "whatsapp_people",
@@ -1289,7 +1352,7 @@
   {
    "fieldname": "bay_area",
    "fieldtype": "Float",
-   "label": "Bay Size Without Measurements (m\u00b2)",
+   "label": "Bay Size Without Measurements (m²)",
    "default": "1.5",
    "non_negative": 1,
    "depends_on": "eval:doc.enable_space_cost || doc.enable_space_rent",
@@ -1312,7 +1375,7 @@
   {
    "fieldname": "rent_smallest_area",
    "fieldtype": "Float",
-   "label": "Smallest Area to Show (m\u00b2)",
+   "label": "Smallest Area to Show (m²)",
    "non_negative": 1,
    "depends_on": "enable_space_rent"
   },
@@ -1730,7 +1793,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-28 18:00:00.000000",
+ "modified": "2026-12-28 23:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "WMS Settings",

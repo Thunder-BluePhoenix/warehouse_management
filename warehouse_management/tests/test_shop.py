@@ -1,7 +1,14 @@
-import frappe
-from frappe.utils import add_to_date, now_datetime, nowdate
+import base64
+import hashlib
+import hmac
+import json
+import time
+from unittest.mock import patch
 
-from warehouse_management.api import insights, refill, shop, wall, warehouse_3d
+import frappe
+from frappe.utils import add_days, add_to_date, flt, now_datetime, nowdate
+
+from warehouse_management.api import devices, insights, losses, refill, shop, wall, warehouse_3d
 from warehouse_management.tests.test_wm_features import WMTestCase
 
 
@@ -52,13 +59,13 @@ class TestShop(WMTestCase):
 		self.ws.update(values)
 		self.ws.save()
 
-	def sell(self, qty, item=None):
+	def sell(self, qty, item=None, **more):
 		customer = frappe.db.get_value("Customer", {"disabled": 0}) or frappe.get_doc(
 			doctype="Customer", customer_name="_SH Customer"
 		).insert(ignore_mandatory=True)
-		return self.voucher(customer if isinstance(customer, str) else customer.name, item, qty)
+		return self.voucher(customer if isinstance(customer, str) else customer.name, item, qty, **more)
 
-	def voucher(self, customer, item, qty):
+	def voucher(self, customer, item, qty, tags=None, barcode=None, days=0):
 		"""What a till leaves behind. Accounts and taxes differ per site and do not matter here, so the invoice is written
 		straight to its tables and its stock goes out with a Material Issue."""
 		invoice = frappe.get_doc(
@@ -67,7 +74,8 @@ class TestShop(WMTestCase):
 			customer=customer,
 			docstatus=1,
 			update_stock=1,
-			posting_date=nowdate(),
+			posting_date=add_days(nowdate(), -days),
+			wt_shelf_tags=tags,
 			posting_time=now_datetime().time(),
 		)
 		invoice.append(
@@ -77,6 +85,7 @@ class TestShop(WMTestCase):
 				"item_name": item or self.shirt,
 				"warehouse": self.till.name,
 				"stock_qty": qty,
+				"barcode": barcode,
 				"stock_uom": "Nos",
 				"base_net_amount": qty * 100,
 			},
@@ -251,3 +260,204 @@ class TestShop(WMTestCase):
 		self.floor.wt_sells_from = self.root
 		with self.assertRaises(frappe.ValidationError):
 			self.floor.save()
+
+	def two_shelves(self, a, b, **settings):
+		"""The shirt on both shelves, just checked, with what the till's warehouse has."""
+		self.switch(**settings)
+		rules = self.rule(self.a, 1, 50, order=1), self.rule(self.b, 1, 50, order=2)
+		self.receive(self.shirt, self.till.name, qty=a + b)
+		for level, qty in ((self.a, a), (self.b, b)):
+			shop.check_shelf(level.name, {self.shirt: qty})
+		return rules
+
+	def test_tag_names_the_shelf(self):
+		_first, second = self.two_shelves(10, 10)
+		with self.assertRaises(frappe.PermissionError):
+			losses.make_tag(second.name)
+		self.switch(enable_shelf_tags=1)
+		tag = losses.make_tag(second.name)
+		self.assertEqual(losses.make_tag(second.name), tag)
+		from erpnext.stock.utils import scan_barcode
+
+		self.assertEqual(scan_barcode(tag)["item_code"], self.shirt)
+		before = str(add_to_date(now_datetime(), seconds=-2))
+		self.sell(3, tags=json.dumps({tag: 3}))  # as the till writes it down
+		self.assertEqual(self.shelves(), (10, 7))
+		self.assertEqual(shop.get_live(self.floor.name, before)["moves"][0]["levels"], [self.b.name])
+		self.sell(2, barcode=tag)  # as an invoice form does
+		self.sell(4, tags=json.dumps({tag: 1}))  # one with the tag, three without: from the first shelf
+		self.sell(1, tags='{"SH-NOBODYS": 5, "x": "y"}')
+		self.sell(1, tags="[not json")
+		self.assertEqual(self.shelves(), (5, 4))
+		sales = insights.get_level_colors(self.floor.name, "Sales")["levels"]
+		self.assertIn("6 ", sales[self.b.name][1])
+		self.switch(enable_shelf_tags=0)
+		self.assertEqual(self.shelves(), (0, 9))  # off means off
+
+	def test_learns_which_shelf_sells(self):
+		rules = self.two_shelves(20, 20, learn_shelves=1)
+		self.sell(12)
+		self.assertEqual(self.shelves(), (8, 20))  # nothing learned yet
+		shop.check_shelf(self.a.name, {self.shirt: 17})
+		shop.check_shelf(self.b.name, {self.shirt: 11})
+		self.assertEqual([flt(r.db_get("taken_qty")) for r in rules], [3, 9])
+		self.sell(8)
+		self.assertEqual(self.shelves(), (15, 5))
+		self.sell(9)  # more than the second shelf's share can give: the rest is on the first
+		self.assertEqual(self.shelves(), (11, 0))
+		self.assertEqual(sum(self.shelves()), 11)
+		self.switch(learn_shelves=0)
+		self.assertEqual(self.shelves(), (0, 11))
+
+	def test_missing_is_kept_and_written_off(self):
+		self.two_shelves(10, 10)
+		self.assertEqual(shop.check_shelf(self.a.name, {self.shirt: 9})["short"], [])  # off: nothing kept
+		self.switch(enable_loss_watch=1)
+		found = shop.check_shelf(self.a.name, {self.shirt: 5})
+		self.assertEqual([s["missing"] for s in found["short"]], [4])
+		self.assertEqual(
+			shop.check_shelf(self.b.name, {self.shirt: 11})["short"], []
+		)  # one only stood elsewhere
+		losses.set_reason(found["short"][0]["name"], "Stolen")
+		with self.assertRaises(frappe.ValidationError):
+			losses.set_reason(found["short"][0]["name"], "Ghosts")
+		panel = losses.get_losses(self.floor.name)
+		(row,) = panel["rows"]
+		self.assertTrue(row["text"].startswith("3 missing"), row["text"])
+		self.assertIn("Stolen", row["text"])
+		self.assertGreater(panel["levels"][self.a.name][0], 0)
+		self.assertEqual(panel["levels"][self.b.name][0], 0)
+		colours = insights.get_level_colors(self.floor.name, "Losses")["levels"]
+		self.assertGreater(colours[self.a.name][0], 0)
+		self.assertEqual({c["why"] for c in shop.suggest_checks(self.floor.name)}, {None})  # checked today
+		frappe.db.set_value("Refill Rule", {"warehouse": self.a.name}, "checked_at", add_days(nowdate(), -3))
+		first = shop.suggest_checks(self.floor.name)[0]
+		self.assertEqual((first["warehouse"], bool(first["why"])), (self.a.name, True))
+
+		self.assertEqual(self.shelves(), (5, 11))
+		done = losses.write_off(**row["do"]["args"])
+		entry = frappe.get_last_doc("Stock Entry", {"purpose": "Material Issue", "docstatus": 0})
+		self.assertIn(entry.name, done["message"])
+		self.assertEqual([(i.qty, i.s_warehouse) for i in entry.items], [(3, self.till.name)])
+		with self.assertRaises(frappe.ValidationError):
+			losses.write_off(**row["do"]["args"])  # once
+		entry.submit()
+		self.assertEqual(self.shelves(), (5, 11))  # what was written off is no sale
+		self.sell(2)
+		self.assertEqual(self.shelves(), (3, 11))
+		entry.reload()
+		entry.cancel()
+		self.assertEqual(self.shelves(), (3, 11))
+		self.assertIn("do", losses.get_losses(self.floor.name)["rows"][0])
+
+		user = frappe.get_doc(
+			doctype="User",
+			email="sh@example.com",
+			first_name="SH",
+			send_welcome_email=0,
+			roles=[{"role": "Stock User"}],
+		).insert()
+		frappe.set_user(user.name)
+		with self.assertRaises(frappe.PermissionError):
+			losses.write_off(**row["do"]["args"])
+		with self.assertRaises(frappe.PermissionError):
+			losses.set_reason(found["short"][0]["name"], "Broken")
+		self.assertNotIn("do", losses.get_losses(self.floor.name)["rows"][0])
+
+	def test_stopped_selling(self):
+		self.switch(enable_loss_watch=1)
+		other = self.item("_SH Socks")
+		self.rule(self.a, 1, 50)
+		self.rule(self.b, 1, 50, item=other)
+		for item in (self.shirt, other):
+			self.receive(item, self.till.name, qty=40)
+		for ago in range(14, 0, -1):
+			self.sell(1, item=other, days=ago)
+			if ago > 6:
+				self.sell(1, days=ago)
+		(row,) = losses.get_losses(self.floor.name)["rows"]
+		self.assertEqual((row["warehouse"], row["bad"]), (self.a.name, 1))
+		for lost in ({}, {self.shirt: -2}):  # also when something was lost there before
+			for item, difference in lost.items():
+				frappe.get_doc(
+					doctype="Shelf Check", item_code=item, warehouse=self.a.name, till_warehouse=self.till.name, difference=difference
+				).insert()  # fmt: skip
+				frappe.db.set_value(
+					"Refill Rule", {"warehouse": self.a.name}, "checked_at", add_days(nowdate(), -20)
+				)
+			first = shop.suggest_checks(self.floor.name)[0]
+			self.assertEqual(first["warehouse"], self.a.name)
+			self.assertIn("stopped selling", first["why"])
+		shop.check_shelf(self.a.name, {self.shirt: 30})  # somebody looked
+		self.assertEqual([r for r in losses.get_losses(self.floor.name)["rows"] if r.get("bad")], [])
+		self.switch(enable_loss_watch=0)
+		self.assertRaises(frappe.PermissionError, losses.get_losses, self.floor.name)
+
+	def test_devices(self):
+		self.two_shelves(10, 10, enable_loss_watch=1, enable_problem_pins=1)
+		secret = frappe.generate_hash()
+
+		def device(name, kind, location):
+			return frappe.get_doc(
+				doctype="Shelf Device", device_name=name, kind=kind, location=location, enabled=1,
+				secret=secret, acts_as="Administrator",
+			).insert()  # fmt: skip
+
+		device("_SH Scale", "Shelf Sensor", self.a.name)
+		device("_SH Gate", "Exit Gate", self.floor.name)
+		clock = [int(time.time())]
+
+		def send(name, message, key=secret, at=None):
+			clock[0] += 1
+			body = json.dumps({"time": at or clock[0], **message}).encode()
+			signed = base64.b64encode(hmac.new(key.encode(), body, hashlib.sha256).digest()).decode()
+			request = frappe._dict(
+				headers={"X-WMS-Device": name, "X-WMS-Hmac-Sha256": signed},
+				get_data=lambda: body,
+				content_length=len(body),
+			)
+			jobs = []
+			with (
+				patch.object(frappe.local, "request", request, create=True),
+				patch.object(
+					devices.frappe, "enqueue", lambda f, name, message, **kw: jobs.append((f, name, message))
+				),
+			):
+				status = devices.report().status_code
+			for f, *args in jobs:
+				f(*args)
+			return status
+
+		counts = {"counts": {self.shirt: 7}}
+		self.assertEqual(send("_SH Scale", counts), 404)  # not ticked
+		self.switch(enable_shelf_devices=1)
+		self.assertEqual(send("_SH Scale", counts, key="wrong"), 401)
+		self.assertEqual(send("_SH Nobody", counts), 401)
+		self.assertEqual(send("_SH Scale", counts, at=int(time.time()) - 3600), 409)
+		self.assertEqual(send("_SH Scale", counts), 200)
+		self.assertEqual(self.shelves(), (7, 10))
+		self.assertEqual(send("_SH Scale", {"counts": {self.shirt: 1}}, at=clock[0]), 409)  # sent again
+		check = frappe.get_last_doc("Shelf Check")
+		self.assertEqual((check.difference, check.device), (-3, "_SH Scale"))
+		send("_SH Scale", {"counts": {"_SH Unknown": 1}})
+		self.assertIn("Refused", frappe.db.get_value("Shelf Device", "_SH Scale", "last_message"))
+
+		watch = self.item("_SH Watch", has_serial_no=1)
+		for serial, warehouse in (("_SH-IN", self.till.name), ("_SH-SOLD", None)):
+			doc = frappe.new_doc("Serial No")
+			doc.update({"name": serial, "serial_no": serial, "item_code": watch, "warehouse": warehouse})
+			doc.db_insert()
+		for _again in range(2):
+			self.assertEqual(send("_SH Gate", {"serials": ["_SH-IN", "_SH-SOLD", "_SH-WHAT"]}), 200)
+		(alarm,) = frappe.get_all(
+			"Warehouse Problem", {"location": self.floor.name}, ["description", "item_code"]
+		)
+		self.assertIn("_SH-IN", alarm.description)
+
+	def test_any_kind_of_shop(self):
+		self.assertTrue(frappe.db.exists("Place Type", "Pharmacy"))
+		frappe.get_doc(
+			doctype="Place Type", type_name="_SH Bicycle Shop", default_fixture="Floor Display"
+		).insert()
+		self.switch(store_type="_SH Bicycle Shop", enable_shop_look=1)
+		self.assertEqual(warehouse_3d._profile(self.ws)["shop"]["fixture"], "Floor Display")

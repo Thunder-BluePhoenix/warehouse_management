@@ -1,0 +1,207 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-12-28 23:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "type_name",
+  "default_fixture",
+  "names_section",
+  "label_building",
+  "label_floor",
+  "label_zone",
+  "column_break_1",
+  "label_slot",
+  "label_level",
+  "features_section",
+  "enable_shop_look",
+  "enable_stacked_floors",
+  "enable_shelf_stock",
+  "enable_shelf_gaps",
+  "enable_live_sales",
+  "enable_sales_view",
+  "column_break_2",
+  "enable_replenishment",
+  "enable_size_grid",
+  "enable_expiry_view",
+  "learn_shelves",
+  "enable_shelf_tags",
+  "enable_loss_watch"
+ ],
+ "fields": [
+  {
+   "fieldname": "type_name",
+   "fieldtype": "Data",
+   "label": "Name",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "default_fixture",
+   "fieldtype": "Select",
+   "label": "Slots Are Drawn As",
+   "options": "Shelf\nClothes Rail\nTable\nDisplay Table\nGlass Case\nWall Hooks\nDrawers\nFridge\nFruit Stand\nPallet\nFloor Display",
+   "default": "Shelf",
+   "description": "Where a slot says nothing itself."
+  },
+  {
+   "fieldname": "names_section",
+   "fieldtype": "Section Break",
+   "label": "Names",
+   "description": "What this business calls its places. Used where WMS Settings have no name yet."
+  },
+  {
+   "fieldname": "label_building",
+   "fieldtype": "Data",
+   "label": "Building"
+  },
+  {
+   "fieldname": "label_floor",
+   "fieldtype": "Data",
+   "label": "Floor"
+  },
+  {
+   "fieldname": "label_zone",
+   "fieldtype": "Data",
+   "label": "Zone"
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "label_slot",
+   "fieldtype": "Data",
+   "label": "Slot"
+  },
+  {
+   "fieldname": "label_level",
+   "fieldtype": "Data",
+   "label": "Level"
+  },
+  {
+   "fieldname": "features_section",
+   "fieldtype": "Section Break",
+   "label": "Features",
+   "description": "Ticked in WMS Settings when this type is chosen there. Nothing is ever unticked."
+  },
+  {
+   "fieldname": "enable_shop_look",
+   "fieldtype": "Check",
+   "label": "Shop Look",
+   "default": "0"
+  },
+  {
+   "fieldname": "enable_stacked_floors",
+   "fieldtype": "Check",
+   "label": "Stacked Floors",
+   "default": "0"
+  },
+  {
+   "fieldname": "enable_shelf_stock",
+   "fieldtype": "Check",
+   "label": "Stock per Shelf from Till Sales",
+   "default": "0"
+  },
+  {
+   "fieldname": "enable_shelf_gaps",
+   "fieldtype": "Check",
+   "label": "Missing from the Shelves",
+   "default": "0"
+  },
+  {
+   "fieldname": "enable_live_sales",
+   "fieldtype": "Check",
+   "label": "Live Sales",
+   "default": "0"
+  },
+  {
+   "fieldname": "enable_sales_view",
+   "fieldtype": "Check",
+   "label": "Sales as a Map Colour",
+   "default": "0"
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_replenishment",
+   "fieldtype": "Check",
+   "label": "Replenishment",
+   "default": "0"
+  },
+  {
+   "fieldname": "enable_size_grid",
+   "fieldtype": "Check",
+   "label": "Size Grid",
+   "default": "0"
+  },
+  {
+   "fieldname": "enable_expiry_view",
+   "fieldtype": "Check",
+   "label": "Expiry as a Map Colour",
+   "default": "0"
+  },
+  {
+   "fieldname": "learn_shelves",
+   "fieldtype": "Check",
+   "label": "Learn Which Shelf Sells",
+   "default": "0"
+  },
+  {
+   "fieldname": "enable_shelf_tags",
+   "fieldtype": "Check",
+   "label": "Shelf Tags",
+   "default": "0"
+  },
+  {
+   "fieldname": "enable_loss_watch",
+   "fieldtype": "Check",
+   "label": "Losses and Theft Watch",
+   "default": "0"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-28 23:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Warehouse Management System",
+ "name": "Place Type",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "role": "System Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "role": "Stock Manager"
+  },
+  {
+   "read": 1,
+   "role": "Stock User"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "autoname": "field:type_name",
+ "naming_rule": "By fieldname"
+}

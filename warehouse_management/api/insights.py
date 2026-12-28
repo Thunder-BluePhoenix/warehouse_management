@@ -8,6 +8,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, date_diff, flt, fmt_money, getdate, now_datetime, nowdate
 
+from warehouse_management.api.losses import losses_view
 from warehouse_management.api.shop import gaps_view, sales_view
 from warehouse_management.api.warehouse_3d import (
 	_capacities,
@@ -39,8 +40,13 @@ VIEW_FLAGS = {
 	"Vehicle Status": "enable_vehicle_yard",
 	"Sales": "enable_sales_view",
 	"Missing from Shelves": "enable_shelf_gaps",
+	"Losses": "enable_loss_watch",
 }
-SHELF_VIEWS = {"Sales", "Missing from Shelves"}  # these need Stock per Shelf from Till Sales as well
+SHELF_VIEWS = {
+	"Sales",
+	"Missing from Shelves",
+	"Losses",
+}  # these need Stock per Shelf from Till Sales as well
 ROWS = 50  # worst cases listed per Health Check section; the count covers all of them
 
 
@@ -431,6 +437,7 @@ _VIEWS = {
 	"Vehicle Status": _vehicles,
 	"Sales": sales_view,
 	"Missing from Shelves": gaps_view,
+	"Losses": losses_view,
 }
 
 

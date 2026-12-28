@@ -24,7 +24,10 @@
   "shelf_qty",
   "checked_at",
   "settled_at",
-  "floor_qty"
+  "floor_qty",
+  "tag",
+  "seen_qty",
+  "taken_qty"
  ],
  "fields": [
   {
@@ -162,11 +165,35 @@
    "read_only": 1,
    "no_copy": 1,
    "hidden": 1
+  },
+  {
+   "fieldname": "tag",
+   "fieldtype": "Data",
+   "label": "Shelf Tag",
+   "read_only": 1,
+   "no_copy": 1,
+   "unique": 1,
+   "description": "The barcode that stands for this item on this shelf. Print Shelf Tags makes it."
+  },
+  {
+   "fieldname": "seen_qty",
+   "fieldtype": "Float",
+   "label": "Brought Since the Last Check, With What Was There",
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "taken_qty",
+   "fieldtype": "Float",
+   "label": "Taken From This Shelf Lately",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Learned from the checks. Sales are shared out in this proportion."
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-28 18:00:00.000000",
+ "modified": "2026-12-28 23:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse Management System",
  "name": "Refill Rule",

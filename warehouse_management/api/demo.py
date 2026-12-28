@@ -360,7 +360,11 @@ def remove_demo():
 		for problem in frappe.get_all("Warehouse Problem", {"company": COMPANY}, pluck="name"):
 			frappe.delete_doc("Warehouse Problem", problem)  # with its photos and assignments
 		places = frappe.get_all("Warehouse", {"company": COMPANY}, pluck="name")
-		for doctype, field in (("Warehouse Task", "location"), ("Safety Point", "beside")):  # nor do these
+		for doctype, field in (
+			("Warehouse Task", "location"),
+			("Safety Point", "beside"),
+			("Shelf Check", "warehouse"),
+		):  # nor do these
 			frappe.db.delete(doctype, {field: ["in", places or [""]]})
 		# the company takes its warehouses along without their child rows
 		frappe.db.delete("Warehouse UOM Capacity", {"parent": ["in", places or [""]]})
@@ -382,9 +386,9 @@ def remove_demo():
 			pluck="name",
 		):
 			frappe.delete_doc("Customer", name)
-		for name in (COMPANY, demo_shop.STORE, demo_shop.MARKET):
+		for name in (COMPANY, demo_shop.STORE, demo_shop.MARKET, demo_shop.HOME):
 			frappe.delete_doc("WMS Settings", name, ignore_missing=True)
-		for name in (demo_shop.SIZE, demo_shop.COLOUR):
+		for name in (demo_shop.SIZE, demo_shop.COLOUR, demo_shop.STORAGE):
 			frappe.delete_doc("Item Attribute", name, ignore_missing=True)
 	return {"removed": True}
 

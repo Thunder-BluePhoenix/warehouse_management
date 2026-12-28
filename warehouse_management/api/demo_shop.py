@@ -1,4 +1,5 @@
-"""The demo store beside the demo warehouse: a food hall, two floors of clothes and a basement, with tills that sell.
+"""The demo store beside the demo warehouse: a food hall, two floors of clothes, one of everything else (phones, rings,
+medicine, tools, sofas, books) and a basement, with tills that sell.
 Made, and removed, together with the demo company (api/demo.py), which checks who may do so."""
 
 import random
@@ -6,10 +7,17 @@ import random
 import frappe
 from frappe.utils import add_days, add_to_date, now_datetime, nowdate
 
-STORE, MARKET = "WMS Demo Store", "WMS Demo Market"  # their WMS Settings
-SIZE, COLOUR = "Demo Size", "Demo Colour"
+STORE, MARKET, HOME = "WMS Demo Store", "WMS Demo Market", "WMS Demo Electronics"  # their WMS Settings
+SIZE, COLOUR, STORAGE = "Demo Size", "Demo Colour", "Demo Storage"
 SIZES = ("S", "M", "L", "XL")
+STORAGES = {"128": "128 GB", "256": "256 GB", "512": "512 GB"}
+TEMPLATES = {
+	"KURTI": ("Cotton Kurti", SIZE),
+	"SHIRT": ("Formal Shirt", SIZE),
+	"PHONE": ("Smart Phone", STORAGE),
+}
 WALK_IN = "Walk-in"
+STOLEN = "WATCH"  # sold every day, then no more: what the theft watch points at
 
 # floor: (number, its till's stock, [(department, colour, [(slot, fixture, x, y, length, breadth, [levels])])])
 # a level is a list of items; the figure is how much of its maximum is on it now
@@ -202,10 +210,71 @@ MEN = [
 		[("Till 6", "Till", 6, 11.6, 2.2, 1.2, []), ("Till 7", "Till", 9.4, 11.6, 2.2, 1.2, [])],
 	),
 ]
+PHONE = [f"PHONE-{c}-{s}" for c in ("BLACK", "BLUE", "WHITE") for s in STORAGES]
+EVERYTHING = [
+	(
+		"Phones and Screens",
+		"#2563eb",
+		[
+			_rack("Phones", 0, 1, PHONE[:3], PHONE[3:6], PHONE[6:], fixture="Display Table", length=5, breadth=1.4),
+			_rack("Laptops", 0, 4, ["LAPTOP-GREY"], ["TABLET-BLACK"], fixture="Display Table", length=5, breadth=1.4),
+			_rack("Televisions", 0, 7, ["TV-BLACK"], fixture="Floor Display", length=5, breadth=1.2),
+		],
+	),
+	(
+		"Watches and Jewellery",
+		"#b45309",
+		[
+			_rack("Watches", 7, 1, ["WATCH", "WATCH-BLUE"], ["WATCH-BLACK"], fixture="Glass Case", length=3, breadth=0.9),
+			_rack("Rings", 7, 4, ["RING", "PEARL"], ["CHAIN"], fixture="Glass Case", length=3, breadth=0.9),
+		],
+	),
+	(
+		"Pharmacy",
+		"#0f766e",
+		[
+			_rack(
+				"Medicines", 12, 1, ["TABLETS", "VITAMIN"], ["SYRUP", "TABLETS"], ["PLASTER", "CREAM"], ["VITAMIN"],
+				fixture="Drawers", length=4, breadth=0.9,
+			),
+			_rack("Care", 12, 4, ["SYRUP", "CREAM"], ["VITAMIN"], ["PLASTER"], fixture="Shelf", length=4),
+		],
+	),
+	(
+		"Tools and Paint",
+		"#ea580c",
+		[
+			_rack("Hand Tools", 18, 1, ["HAMMER", "PLIERS"], ["SCREWS", "CABLE"], ["PLIERS", "HAMMER"], fixture="Wall Hooks", length=4),
+			_rack("Paint", 18, 4, ["PAINT-WHITE"], ["PAINT-BLUE"], fixture="Pallet", length=3, breadth=1.4),
+		],
+	),
+	(
+		"Books and Sport",
+		"#7c3aed",
+		[
+			_rack("Books", 12, 7.2, ["NOVEL", "COOKBOOK"], ["ATLAS", "NOVEL"], ["COOKBOOK"], fixture="Shelf", length=4),
+			_rack("Balls", 18, 7.4, ["BALL-ORANGE"], ["BALL-WHITE"], fixture="Fruit Stand", length=3, breadth=1.4),
+		],
+	),
+	(
+		"Furniture",
+		"#57534e",
+		[
+			_rack("Sofas", 0, 10.4, ["SOFA-GREEN"], ["SOFA-BEIGE"], fixture="Floor Display", length=7, breadth=1.4),
+			_rack("Kitchen", 8.4, 10.4, ["FRIDGE"], ["WASHER"], fixture="Floor Display", length=4, breadth=1.2),
+		],
+	),
+	(
+		"Pay Upstairs",
+		"#475569",
+		[("Till 8", "Till", 14, 11.6, 2.2, 1.2, []), ("Till 9", "Till", 17.4, 11.6, 2.2, 1.2, [])],
+	),
+]  # fmt: skip
 FLOORS = {
 	"Food Hall": (0, "Food Hall Stock", FOOD),
 	"Women": (1, "Women Stock", WOMEN),
 	"Men and Kids": (2, "Men and Kids Stock", MEN),
+	"Electronics and Home": (3, "Electronics and Home Stock", EVERYTHING),
 }
 NAMES = {
 	"APPLE": "Apples", "BANANA": "Bananas", "MANGO": "Mangoes", "TOMATO": "Tomatoes", "SPINACH": "Spinach", "CARROT": "Carrots",
@@ -216,7 +285,18 @@ NAMES = {
 	"OIL": "Sunflower Oil 1 L", "SPICES": "Red Chilli Powder", "PASTA": "Pasta 500 g", "SOAP": "Green Soap",
 	"DETERG": "Blue Detergent 1 kg", "SHAMPOO": "Purple Shampoo", "TISSUE": "White Tissues",
 	"BREAD": "Brown Bread", "BUNS": "Cream Buns", "CAKE": "Pink Cake",
+	"TV-BLACK": "Black Television 55 inch", "WATCH": "Yellow Gold Watch", "RING": "Yellow Gold Ring", "PEARL": "White Pearl Earrings",
+	"CHAIN": "Grey Silver Chain", "TABLETS": "White Tablets", "VITAMIN": "Orange Vitamin C", "SYRUP": "Red Cough Syrup",
+	"PLASTER": "Beige Plasters", "CREAM": "Blue Skin Cream", "HAMMER": "Red Hammer", "PLIERS": "Blue Pliers", "SCREWS": "Screws, Box of 100",
+	"CABLE": "Yellow Extension Cable", "NOVEL": "Navy Novel", "COOKBOOK": "Orange Cookbook", "ATLAS": "Green Atlas",
+	"BALL-ORANGE": "Orange Basketball", "BALL-WHITE": "White Football", "FRIDGE": "White Refrigerator", "WASHER": "Grey Washing Machine",
 }  # fmt: skip
+LOOKS = {
+	"PHONE": "Flat Pack", "TABLET": "Flat Pack", "LAPTOP": "Flat Pack", "TV": "Flat Pack", "SYRUP": "Bottle", "COLA": "Bottle",
+	"WATER": "Bottle", "LEMONADE": "Bottle", "SHAMPOO": "Bottle", "OIL": "Bottle", "PAINT": "Can", "NOVEL": "Book", "COOKBOOK": "Book",
+	"ATLAS": "Book", "BALL": "Ball", "PEARL": "Ball", "SOFA": "Furniture", "FRIDGE": "Big Item", "WASHER": "Big Item",
+}  # fmt: skip
+FULL = {"SOFA": 3, "FRIDGE": 3, "WASHER": 3, "TV": 6, "LAPTOP": 8, "TABLET": 10}
 PRICE = {
 	"KURTI": 1200,
 	"SHIRT": 1500,
@@ -227,6 +307,16 @@ PRICE = {
 	"JEANS": 2200,
 }
 PRICE |= {"SHOE": 3200, "HEEL": 2400, "BAG": 2800, "CHINO": 1900, "SCHOOL": 700, "KIDS": 600, "TOY": 450}
+PRICE |= {
+	"PHONE": 24000,
+	"LAPTOP": 52000,
+	"TABLET": 18000,
+	"TV": 46000,
+	"WATCH": 8500,
+	"RING": 21000,
+	"PEARL": 6400,
+}
+PRICE |= {"CHAIN": 4200, "SOFA": 32000, "FRIDGE": 28000, "WASHER": 24000}
 # gone or low on the shelf now: what the owner should see at a glance
 SHARE = {
 	"KURTI-RED-M": 0,
@@ -244,7 +334,21 @@ SHARE |= {
 	"COLA": 0.2,
 	"TOY-RED": 0.3,
 	"TISSUE": 0,
+	"PHONE-BLACK-256": 0,
+	"TABLETS": 0.2,
+	"SOFA-BEIGE": 0.34,
+	"PAINT-BLUE": 0.3,
 }
+# (days ago, item, pieces, why)
+LOST = [
+	(24, "PEARL", 2, "Not known"),
+	(17, "PHONE-BLUE-128", 1, "Stolen"),
+	(12, "JACKET-BLACK", 2, "Not known"),
+	(9, "CHOCO", 11, "Not known"),
+	(6, "MANGO", 9, "Expired"),
+	(5, "BAG-BROWN", 1, "Stolen"),
+	(3, "COLA", 4, "Broken"),
+]
 FAST = {
 	"MILK",
 	"BANANA",
@@ -273,7 +377,7 @@ def _codes():
 
 def item_names(prefix):
 	"""Every item of the store, variants before their templates, so they can be deleted in this order."""
-	return [prefix + c for c in [*_codes(), "KURTI", "SHIRT"]]
+	return [prefix + c for c in [*_codes(), *TEMPLATES]]
 
 
 def _name(code):
@@ -324,7 +428,7 @@ def build(company, root, prefix, hsn=None, group=None):
 		stock = make(till, root, is_group=0)
 		parent = make(
 			floor, store, "Floor", wt_floor_no=number, wt_sells_from=stock,
-			custom_wms_settings=MARKET if number == 0 else None,
+			custom_wms_settings={0: MARKET, 3: HOME}.get(number),
 		)  # fmt: skip
 		for zone, colour, slots in zones:
 			inside = make(zone, parent, "Zone", wt_colour=colour) if zone else parent
@@ -341,6 +445,7 @@ def build(company, root, prefix, hsn=None, group=None):
 	_stock(company, level, prefix, till_of)
 	_sales(company, prefix, till_of)
 	_rules(prefix, shelves, till_of)
+	_losses(company, prefix, till_of, shelves)
 	return store
 
 
@@ -349,13 +454,15 @@ def _settings(level):
 		enable_color_by=1, enable_sales_view=1, enable_idle_view=1, enable_shop_look=1, enable_stacked_floors=1,
 		stacked_first=1, enable_shelf_stock=1, enable_shelf_gaps=1, enable_live_sales=1, enable_replenishment=1,
 		enable_wall_screen=1, enable_problem_pins=1, enable_scan_to_see=1, enable_map_moves=1,
+		learn_shelves=1, enable_shelf_tags=1, enable_loss_watch=1,
 		refill_from=level("Demo Building"), label_zone="Department", label_level="Shelf",
 	)  # fmt: skip
 	frappe.get_doc(
 		doctype="WMS Settings", settings_name=MARKET, store_type="Supermarket", shop_colour="#16a34a",
 		label_slot="Aisle", enable_expiry_view=1, **common,
 	).insert()  # fmt: skip
-	for name, values in {SIZE: SIZES, COLOUR: ("Red", "Green", "Yellow", "Blue", "White", "Black")}.items():
+	colours = ("Red", "Green", "Yellow", "Blue", "White", "Black")
+	for name, values in {SIZE: SIZES, COLOUR: colours, STORAGE: STORAGES.values()}.items():
 		frappe.get_doc(
 			doctype="Item Attribute",
 			attribute_name=name,
@@ -365,40 +472,45 @@ def _settings(level):
 		doctype="WMS Settings", settings_name=STORE, store_type="Clothing Store", shop_colour="#be185d",
 		label_slot="Stand", enable_size_grid=1, size_attribute=SIZE, **common,
 	).insert()  # fmt: skip
+	frappe.get_doc(
+		doctype="WMS Settings", settings_name=HOME, store_type="Electronics Store", shop_colour="#0369a1",
+		label_slot="Stand", enable_size_grid=1, size_attribute=STORAGE, **common,
+	).insert()  # fmt: skip
 
 
 def _items(prefix, hsn, group):
 	def make(code, name, **more):
 		item = frappe.get_doc(
 			doctype="Item", item_code=prefix + code, item_name=name, item_group=group, stock_uom="Nos",
-			is_stock_item=1, valuation_rate=round(_rate(code) * 0.6), weight_per_unit=0.4, weight_uom="Kg", **more,
+			wt_look=LOOKS.get(code.split("-")[0]), is_stock_item=1, valuation_rate=round(_rate(code) * 0.6), weight_per_unit=0.4, weight_uom="Kg", **more,
 		)  # fmt: skip
 		item.flags.ignore_mandatory = True
 		if hsn:
 			item.gst_hsn_code = hsn
 		item.insert()
 
-	for code, name in (("KURTI", "Cotton Kurti"), ("SHIRT", "Formal Shirt")):
-		make(code, name, has_variants=1, attributes=[{"attribute": COLOUR}, {"attribute": SIZE}])
+	for code, (name, across) in TEMPLATES.items():
+		make(code, name, has_variants=1, attributes=[{"attribute": COLOUR}, {"attribute": across}])
 	for code in _codes():
 		kind, *rest = code.split("-")
 		if len(rest) < 2:
 			make(code, _name(code))
 			continue
-		colour, size = rest[0].title(), rest[1]
+		name, across = TEMPLATES[kind]
+		colour, size = rest[0].title(), STORAGES.get(rest[1], rest[1])
 		make(
 			code,
-			f"{'Cotton Kurti' if kind == 'KURTI' else 'Formal Shirt'} {colour} {size}",
+			f"{name} {colour} {size}",
 			variant_of=prefix + kind,
 			attributes=[
 				{"attribute": COLOUR, "attribute_value": colour},
-				{"attribute": SIZE, "attribute_value": size},
+				{"attribute": across, "attribute_value": size},
 			],
 		)
 
 
 def _full(code):
-	return 8 if code.count("-") == 2 else 12 if "-" in code else 40
+	return FULL.get(code.split("-")[0]) or (8 if code.count("-") == 2 else 12 if "-" in code else 40)
 
 
 def _stock(company, level, prefix, till_of):
@@ -433,7 +545,7 @@ def _sales(company, prefix, till_of):
 	now = now_datetime()
 	early = now.hour < 1  # just after midnight there is no "earlier today"
 	for till in dict.fromkeys(till_of.values()):
-		mine = [c for c, t in till_of.items() if t == till]
+		mine = [c for c, t in till_of.items() if t == till and c != STOLEN]
 		for when in (
 			add_to_date(now, days=-12),
 			add_to_date(now, days=-5),
@@ -441,6 +553,9 @@ def _sales(company, prefix, till_of):
 		):
 			lines = [(c, dice.randint(4, 9) if c in FAST else dice.randint(0, 3)) for c in mine]
 			sell(company, prefix, till, [(c, q) for c, q in lines if q], when)
+	for ago in range(14, 0, -1):  # one shelf sold a piece every day until six days ago
+		steady = [("CABLE", 1)] + ([(STOLEN, 1)] if ago > 6 else [])
+		sell(company, prefix, till_of[STOLEN], steady, add_to_date(now, days=-ago))
 
 
 def sell(company, prefix, till, lines, when=None):
@@ -480,7 +595,21 @@ def _rules(prefix, shelves, till_of):
 					"shelf_qty": round(full * SHARE.get(code, 0.6 + n * 7 % 5 / 10)),
 					"floor_qty": stock.get((prefix + code, till_of[code]), 0),
 					"settled_at": now,
-					"checked_at": add_to_date(now, hours=-(n % 9) - 1),
+					"checked_at": add_to_date(now, days=-15)
+					if code == STOLEN
+					else add_to_date(now, hours=-(n % 9) - 1),
+					"taken_qty": full * (2 if order == 1 else 1) if len(levels) > 1 else 0,
 				},
 				update_modified=False,
 			)
+
+
+def _losses(company, prefix, till_of, shelves):
+	"""What earlier checks found missing."""
+	for ago, code, qty, reason in LOST:
+		level, full = shelves[code][0], _full(code)
+		doc = frappe.get_doc(
+			doctype="Shelf Check", item_code=prefix + code, warehouse=level, till_warehouse=till_of[code], company=company,
+			expected=full, counted=full - qty, difference=-qty, value=-qty * _rate(code) * 0.6, reason=reason,
+		).insert()  # fmt: skip
+		doc.db_set("creation", add_to_date(now_datetime(), days=-ago), update_modified=False)
