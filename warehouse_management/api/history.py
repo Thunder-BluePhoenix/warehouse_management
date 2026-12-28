@@ -7,9 +7,9 @@ from bisect import bisect_right
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, get_fullname
+from frappe.utils import cint, flt, format_datetime, get_fullname
 
-from warehouse_management.api.insights import VALUE_ROLES, _where_enabled
+from warehouse_management.api.insights import VALUE_ROLES
 from warehouse_management.api.scan import resolve
 from warehouse_management.api.warehouse_3d import _locate, _permitted_warehouses, settings_for_name
 from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import settings_names
@@ -54,7 +54,7 @@ def get_history(code: str, limit: int = 50):
 
 	seen = {w for e in events for w in (e["from"], e["to"]) if w} | {n["warehouse"] for n in now}
 	permitted = _permitted_warehouses()
-	visible = set(_where_enabled(list(seen & permitted), lambda s: cint(s.enable_item_history)))
+	visible = _visible(seen & permitted)
 	events = [e for e in events if e["from"] in visible or e["to"] in visible][:limit]
 	if more and len(events) < limit < MAX_EVENTS:
 		return get_history(
@@ -70,10 +70,60 @@ def get_history(code: str, limit: int = 50):
 	return {
 		**scanned,
 		"now": [{**n, **place(n["warehouse"])} for n in now if n["warehouse"] in visible],
+		"in_stock": flt(sum(flt(n["qty"]) for n in now if n["warehouse"] in permitted), 6),
 		"events": events,
 		"more": more,
 		"limit": limit,
 		"last_page": limit >= MAX_EVENTS,
+	}
+
+
+@frappe.whitelist()
+def get_story(warehouse: str, code: str | None = None, limit: int = 50):
+	"""The same story as a list beside the map."""
+	code = (code or "").strip()
+	if not code:
+		return {"rows": [], "none": _("Type an item, serial no or batch.")}
+	h = get_history(code, limit)
+
+	def place(p):
+		if p.get("hidden"):
+			return _("a place you cannot see")
+		return " \u203a ".join(x for x in [*p["path"], p["label"], p["tote"]] if x)
+
+	def amount(qty):
+		return "" if h["kind"] == "serial" or not qty else f"{flt(qty):g} {h.get('uom') or ''}".strip()
+
+	rows = []
+	for e in h["events"]:
+		at = e["to"] if e["to"] and not e["to"].get("hidden") else e["from"] or {}
+		about = [format_datetime(e["at"]), e.get("who"), e.get("party"), e.get("name")]
+		rows.append(
+			{
+				"title": " ".join(x for x in [e["what"], amount(e["qty"])] if x),
+				"text": " → ".join(place(p) for p in (e["from"], e["to"]) if p)
+				+ ". "
+				+ " · ".join(str(x) for x in about if x),
+				"warehouse": at.get("warehouse") if at.get("floor") else None,
+				"floor": at.get("floor"),
+				"slot": at.get("slot"),
+				"link": frappe.utils.get_url_to_form(e["doctype"], e["name"]) if e.get("name") else None,
+			}
+		)
+	if h["more"]:
+		rows.append(
+			{"title": _("Older records are in ERPNext's Stock Ledger report.")}
+			if h["last_page"]
+			else {"title": _("There is more"), "args": {"code": code, "limit": h["limit"] * 2}}
+		)
+	now = _("Not in stock now")
+	if h["in_stock"]:
+		now = _("Now in stock") + f": {amount(h['in_stock'])}".rstrip(": ")
+	title = h["item_code"] if h["kind"] == "item" else f"{h['code']} · {h['item_code']}"
+	return {
+		"note": f"{h.get('item_name') or ''} ({title}). {now}",
+		"rows": rows,
+		"none": _("No records yet."),
 	}
 
 
@@ -332,7 +382,14 @@ def _places(warehouses, totes, permitted):
 				level = tote.moves[i].to_location if i >= 0 else tote.moves[0].from_location
 		loc = where.get(level) or {}
 		path = [loc.get("floor_name"), *(loc.get("zone_path") or []), loc.get("slot_label")]
-		return {"tote": tote and tote.name, "label": names.get(level), "path": [p for p in path if p]}
+		return {
+			"tote": tote and tote.name,
+			"label": names.get(level),
+			"path": [p for p in path if p],
+			"warehouse": level,
+			"floor": loc.get("floor"),
+			"slot": loc.get("slot"),
+		}
 
 	return place
 
@@ -359,15 +416,26 @@ def _name_documents(events):
 			e["doctype"] = e["name"] = None
 
 
+def _visible(warehouses):
+	"""{warehouse: the WMS Settings it goes by} where Item History is on. The warehouse that a shop's tills sell from
+	belongs to the shop, so the shop's settings count for it too."""
+	names = settings_names(warehouses)
+	shops = frappe.get_all(
+		"Warehouse", {"wt_sells_from": ["in", list(names) or [""]]}, ["name", "wt_sells_from as till"]
+	)
+	of_shop = settings_names([s.name for s in shops])
+	on = [(w, n) for w, n in names.items()] + [(s.till, of_shop.get(s.name)) for s in shops]
+	return {w: n for w, n in reversed(on) if n and cint(settings_for_name(n).get("enable_item_history"))}
+
+
 def _name_people(events, visible):
 	"""Who did it, for the roles that the warehouse's own WMS Settings allow to see that."""
 	mine = set(frappe.get_roles())
-	settings = settings_names(visible)
 	allowed = {}
-	for name in set(settings.values()):
+	for name in set(visible.values()):
 		roles = {r.role for r in settings_for_name(name).get("history_roles") or []} or VALUE_ROLES
 		allowed[name] = bool(roles & mine)
 	for e in events:
 		sides = [w for w in (e["from"], e["to"]) if w in visible]
-		show = e.get("who") and all(allowed[settings[w]] for w in sides)
+		show = e.get("who") and all(allowed[visible[w]] for w in sides)
 		e["who"] = get_fullname(e["who"]) if show else None

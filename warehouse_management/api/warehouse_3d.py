@@ -3,7 +3,7 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, now_datetime
 
 from warehouse_management.api.shop import shelf_items, work_out
 from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import (
@@ -741,6 +741,7 @@ PANELS = {
 	"gaps": "enable_shelf_gaps",
 	"sizes": "enable_size_grid",
 	"losses": "enable_loss_watch",
+	"story": "enable_item_history",
 }
 # the reports the map links to: {name: its checkbox in WMS Settings}
 REPORTS = {
@@ -1287,22 +1288,46 @@ def _locate(warehouses):
 	return out
 
 
+MOST_ITEMS = 50  # in one search
+
+
+def _exact_first(doctype, q, limit, exact=(), filters=None, fields=("name",), order_by=None):
+	"""The names the user may see: the one that was typed always, then those that only contain it."""
+	first = frappe.get_list(doctype, {**(filters or {}), "name": ["in", [q, *exact]]}, pluck="name")
+	rest = frappe.get_list(
+		doctype,
+		{**(filters or {}), "name": ["not in", first or [""]]},
+		or_filters={f: ["like", f"%{q}%"] for f in fields},
+		pluck="name",
+		order_by=order_by,
+		limit_page_length=limit + 1,
+	)
+	found = first + rest
+	return found[:limit], len(found) > limit
+
+
 @frappe.whitelist()
 def find_locations(query: str):
-	"""Where is it? Serial No, Batch or Item (code/name), across every floor the user may see."""
+	"""Where is it? Serial No, Batch or Item (code, barcode or name), across every floor the user may see."""
+	return _find(query)[0]
+
+
+def _find(query):
+	"""(the hits, the items that match, whether more of them do). An item's hits add up to its stock in ERPNext."""
 	_require_view_permission()
 	q = (query or "").strip()
 	if len(q) < 2:
-		return []
+		return [], [], False
 	like = f"%{q}%"
 	hits = []
+	allowed = _permitted_warehouses()
 
 	if frappe.has_permission("Serial No", "read"):
-		for sn in frappe.get_list(
+		names, _more = _exact_first("Serial No", q, 20, filters={"warehouse": ["is", "set"]})
+		for sn in frappe.get_all(
 			"Serial No",
-			filters={"name": ["like", like], "warehouse": ["is", "set"]},
-			fields=["name", "item_code", "warehouse"],
-			limit_page_length=20,
+			{"name": ["in", names or [""]], "warehouse": ["is", "set"]},
+			["name", "item_code", "warehouse"],
 		):
 			hits.append(
 				{
@@ -1317,9 +1342,8 @@ def find_locations(query: str):
 	if frappe.has_permission("Batch", "read"):
 		from erpnext.stock.doctype.batch.batch import get_batch_qty
 
-		for batch in frappe.get_list(
-			"Batch", filters={"name": ["like", like]}, fields=["name", "item"], limit_page_length=10
-		):
+		names, _more = _exact_first("Batch", q, 10)
+		for batch in frappe.get_all("Batch", {"name": ["in", names or [""]]}, ["name", "item"]):
 			for row in get_batch_qty(batch_no=batch.name) or []:
 				if flt(row.get("qty")) > 0:
 					hits.append(
@@ -1332,35 +1356,35 @@ def find_locations(query: str):
 						}
 					)
 
-	items = frappe.get_list(
+	items, more = _exact_first(
 		"Item",
-		or_filters={"name": ["like", like], "item_name": ["like", like]},
-		pluck="name",
-		limit_page_length=20,
+		q,
+		MOST_ITEMS,
+		exact=frappe.get_all("Item Barcode", {"barcode": q}, pluck="parent"),
+		filters={"has_variants": 0},
+		fields=("name", "item_name"),
+		order_by="item_name, name",
 	)
+	stock = {}
 	if items:
 		for b in frappe.get_list(
 			"Bin",
-			filters={"item_code": ["in", items], "actual_qty": [">", 0]},
+			filters={"item_code": ["in", items], "actual_qty": ["!=", 0]},
 			fields=["item_code", "warehouse", "actual_qty"],
-			limit_page_length=200,
+			limit_page_length=0,
 		):
-			hits.append(
-				{
-					"kind": "Item",
-					"ref": b.item_code,
-					"item": b.item_code,
-					"warehouse": b.warehouse,
-					"qty": flt(b.actual_qty),
-				}
-			)
-
-	shelves = [r for r in work_out(items) if r.qty > 0] if items else []
-	tills = {(r.item_code, r.place) for r in shelves}  # in a shop: the shelves, not the till's own warehouse
-	hits = [h for h in hits if h["kind"] != "Item" or (h["item"], h["warehouse"]) not in tills]
+			stock[b.item_code, b.warehouse] = flt(b.actual_qty)
 	hits += [
-		{"kind": "Item", "ref": r.item_code, "item": r.item_code, "warehouse": r.warehouse, "qty": r.qty}
-		for r in shelves
+		{
+			"kind": "Item",
+			"ref": item,
+			"item": item,
+			"warehouse": wh,
+			"qty": qty,
+			"part": part,
+			"note": _part_text(part),
+		}
+		for item, wh, qty, part in _places_of(items, stock, allowed)
 	]
 
 	if frappe.has_permission("Storage Bin", "read"):
@@ -1387,7 +1411,6 @@ def find_locations(query: str):
 	for hook in frappe.get_hooks("wm_location_search"):
 		hits += frappe.get_attr(hook)(query=q) or []
 
-	allowed = _permitted_warehouses()
 	hits = [h for h in hits if h.get("warehouse") in allowed]
 	tote_of = {
 		t.warehouse: t
@@ -1405,7 +1428,114 @@ def find_locations(query: str):
 	where = _locate(list({h["warehouse"] for h in hits}))
 	for h in hits:
 		h.update(where.get(h["warehouse"], {}))
-	return hits
+	return hits, items, more
+
+
+def _part_text(part):
+	return {
+		"loose": _("In the shop, but on no planned shelf"),
+		"sold": _("Sold at a till, not booked in ERPNext yet"),
+		"missing": _("Missing since a shelf check"),
+		"over": _("More on the shelves than in ERPNext: count them"),
+		"rejected": _("Rejected"),
+	}.get(part)
+
+
+def _places_of(items, stock, allowed):
+	"""[(item, warehouse, qty, part)] of `stock`, {(item, warehouse): qty}. In a shop the till's warehouse is split up:
+	what is on each shelf, and the rest, where `part` says what it is. The parts always add up to the whole."""
+	from erpnext.accounts.doctype.pos_invoice.pos_invoice import get_pos_reserved_qty_map
+
+	from warehouse_management.api.losses import still_missing
+
+	shelves = [r for r in work_out(items) if r.warehouse in allowed and r.place in allowed] if items else []
+	tills = {(r.item_code, r.place) for r in shelves}
+	left, out = dict(stock), []
+	for r in shelves:
+		if r.qty > 0:
+			out.append((r.item_code, r.warehouse, r.qty, None))
+			left[r.item_code, r.place] = flt(left.get((r.item_code, r.place), 0) - r.qty, 6)
+	if not left:
+		return out
+	places = {wh for _item, wh in left}
+	gone = {"sold": get_pos_reserved_qty_map(set(items), places), "missing": still_missing(items)}
+	rejected = frappe.get_all(
+		"Warehouse", {"name": ["in", list(places)], "is_rejected_warehouse": 1}, pluck="name"
+	)
+	for key, qty in left.items():
+		for part, of in gone.items():
+			some = min(flt(of.get(key)), qty)
+			if some > 0:
+				out.append((*key, some, part))
+				qty = flt(qty - some, 6)
+		if qty:
+			part = "rejected" if key[1] in rejected else None
+			if key in tills:
+				part = "loose" if qty > 0 else "over"
+			out.append((*key, qty, part))
+	return out
+
+
+@frappe.whitelist()
+def search(query: str):
+	"""The search box of the map: each item with its total, what is still free, and every place it is in; then the serial
+	nos, batches, totes and locations."""
+	from warehouse_management.api.refill import _open_picks
+
+	hits, items, more = _find(query)
+	info = {
+		i.name: i
+		for i in frappe.get_all("Item", {"name": ["in", items or [""]]}, ["name", "item_name", "stock_uom"])
+	}
+	promised = {}
+	if items:
+		allowed = _permitted_warehouses()
+		planned = {}
+		for (item, wh, _batch), (_taken, qty) in _open_picks(items).items():
+			planned[item, wh] = planned.get((item, wh), 0) + qty
+		for b in frappe.get_list(
+			"Bin",
+			{"item_code": ["in", items]},
+			["item_code", "warehouse", "reserved_qty", "reserved_stock"],
+			limit_page_length=0,
+		):
+			if b.warehouse in allowed:  # a pick for an order shows in both, so the larger one counts
+				qty = max(
+					flt(b.reserved_qty), flt(b.reserved_stock), planned.get((b.item_code, b.warehouse), 0)
+				)
+				promised[b.item_code] = promised.get(b.item_code, 0) + qty
+		for h in frappe.get_all(
+			"Stock Hold",
+			{"item_code": ["in", items], "status": "Active", "expires_at": [">", now_datetime()]},
+			["item_code", "warehouse", "qty"],
+		):
+			if h.warehouse in allowed:
+				promised[h.item_code] = promised.get(h.item_code, 0) + flt(h.qty)
+	found = {
+		i: {"code": i, "name": info[i].item_name, "uom": info[i].stock_uom, "total": 0, "places": []}
+		for i in items
+	}
+	others = []
+	for h in hits:
+		if h["kind"] == "Item" and "part" in h:  # not one that another app found
+			found[h["item"]]["places"].append(h)
+		else:
+			others.append(h)
+	for code, f in found.items():
+		f["total"] = flt(sum(p["qty"] for p in f["places"]), 6)
+		gone = sum(p["qty"] for p in f["places"] if p["part"] in ("sold", "missing", "rejected"))
+		f["free"] = flt(max(f["total"] - gone - promised.get(code, 0), 0), 6)
+		f["places"].sort(key=lambda p: (bool(p["part"]), -p["qty"]))
+	# a serial no or batch that has left the building still has its story
+	for kind, field in (("Serial No", "item_code"), ("Batch", "item")):
+		ref = frappe.db.get_value(kind, query.strip(), ["name", f"{field} as item"], as_dict=True)
+		if (
+			ref
+			and not any(h.get("ref") == ref.name for h in others)
+			and frappe.has_permission(kind, "read", ref.name)
+		):
+			others.insert(0, {"kind": kind, "ref": ref.name, "item": ref.item, "warehouse": None, "qty": 0})
+	return {"items": list(found.values()), "others": others, "more": more}
 
 
 @frappe.whitelist()

@@ -1560,7 +1560,7 @@
    "fieldtype": "Check",
    "label": "Enable Item History",
    "default": "0",
-   "description": "Adds Where did it go? to WMS Scan: scan an item, serial no or batch and see when it was received, moved, picked, counted and shipped. It only reads records that already exist."
+   "description": "Adds Where did it go? to WMS Scan and to the search of the map: when an item, serial no or batch was received, moved, picked, counted and shipped. The warehouse a shop sells from follows the shop's settings. It only reads records that already exist."
   },
   {
    "fieldname": "column_break_history",

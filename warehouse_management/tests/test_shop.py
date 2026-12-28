@@ -8,7 +8,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, add_to_date, flt, now_datetime, nowdate
 
-from warehouse_management.api import devices, insights, losses, refill, shop, wall, warehouse_3d
+from warehouse_management.api import devices, history, insights, losses, refill, shop, wall, warehouse_3d
 from warehouse_management.tests.test_wm_features import WMTestCase
 
 
@@ -187,6 +187,63 @@ class TestShop(WMTestCase):
 		self.assertEqual(gaps["levels"][self.a.name][0], 3)
 		colours = insights.get_level_colors(self.floor.name, "Missing from Shelves")["levels"]
 		self.assertEqual(colours[self.a.name][0], 3)
+
+	def test_search_adds_up_to_the_stock(self):
+		"""The search box: every piece ERPNext counts is in one of the places, and what is free is really free."""
+
+		def found(query=self.shirt):
+			(it,) = warehouse_3d.search(query)["items"]
+			book = frappe.get_all("Bin", {"item_code": self.shirt}, pluck="actual_qty")
+			self.assertEqual(it["total"], sum(book))
+			self.assertEqual(sum(p["qty"] for p in it["places"]), it["total"])
+			return it["free"], [(p["warehouse"], p["qty"], p["part"]) for p in it["places"]]
+
+		self.switch(enable_loss_watch=1)
+		self.rule(self.a, 2, 10)
+		self.receive(self.shirt, self.till.name, qty=25)
+		self.receive(self.shirt, self.back.name, qty=30)
+		back, shelf, till = self.back.name, self.a.name, self.till.name
+		self.assertEqual(found(), (55, [(back, 30, None), (shelf, 10, None), (till, 15, "loose")]))
+		hits = warehouse_3d.find_locations(self.shirt)  # WhatsApp and WMS Scan add these up
+		self.assertEqual(sum(h["qty"] for h in hits if h["kind"] == "Item"), 55)
+
+		# three were not found on the shelf: ERPNext still has them, nobody can sell them
+		shop.check_shelf(shelf, {self.shirt: 10})  # the first check has nothing to compare with
+		shop.check_shelf(shelf, {self.shirt: 7})
+		self.assertEqual(
+			found(), (52, [(back, 30, None), (shelf, 7, None), (till, 15, "loose"), (till, 3, "missing")])
+		)
+		(row,) = [r for r in losses.get_losses(self.floor.name)["rows"] if "do" in r]
+		entry = losses.write_off(**row["do"]["args"])["link"].rsplit("/", 1)[-1]
+		self.assertEqual(found()[0], 52)  # a draft changes no stock
+		frappe.get_doc("Stock Entry", entry).submit()
+		self.assertEqual(found(), (52, [(back, 30, None), (shelf, 7, None), (till, 15, "loose")]))
+
+		frappe.db.set_value("Bin", {"item_code": self.shirt, "warehouse": back}, "reserved_qty", 12)
+		self.assertEqual(found()[0], 40)
+		frappe.db.set_value("Warehouse", back, "is_rejected_warehouse", 1)
+		self.assertEqual(found(), (10, [(shelf, 7, None), (back, 30, "rejected"), (till, 15, "loose")]))
+
+		# its story has the shop's own warehouse too, though that has no settings of its own
+		self.switch(enable_item_history=1)
+		story = history.get_history(self.shirt)
+		self.assertEqual(story["in_stock"], 52)
+		self.assertIn(till, [n["warehouse"] for n in story["now"]])
+		self.assertIn(till, [e["to"].get("warehouse") for e in story["events"] if e["to"]])
+		self.switch(enable_item_history=0, enable_loss_watch=0)
+
+		# by barcode; and the item that was typed is there, however many others contain its code
+		doc = frappe.get_doc("Item", self.shirt)
+		doc.append("barcodes", {"barcode": "SH-BAR-1"})
+		doc.save()
+		self.assertEqual(warehouse_3d.search("SH-BAR-1")["items"][0]["code"], self.shirt)
+		for n in range(3):
+			self.item(f"_SH Shirt {n}")
+		with patch.object(warehouse_3d, "MOST_ITEMS", 2):
+			some = warehouse_3d.search(self.shirt)
+		self.assertEqual((some["items"][0]["code"], len(some["items"]), some["more"]), (self.shirt, 2, True))
+		(empty,) = warehouse_3d.search("_SH Shirt 2")["items"]
+		self.assertEqual((empty["total"], empty["free"], empty["places"]), (0, 0, []))
 
 	def test_size_grid(self):
 		for name, values in {"_SH Size": ("S", "M", "L"), "_SH Colour": ("Blue", "Red")}.items():

@@ -35,6 +35,22 @@ class TestHistory(WMTestCase):
 			).insert(ignore_permissions=True)
 		return email
 
+	def test_the_story_beside_the_map(self):
+		floor, slot, (a, b) = self.floor_with_levels("_HI M")
+		part = self.item("_HI Map Part")
+		self.receive(part, a.name, qty=5)
+		self.move(part, a.name, b.name, qty=2)
+		d = history.get_story(floor.name, part)
+		self.assertIn("Now in stock: 5 Nos", d["note"])
+		last = d["rows"][0]
+		self.assertEqual((last["warehouse"], last["floor"], last["slot"]), (b.name, floor.name, slot.name))
+		self.assertTrue(all(r["link"] and r["text"] for r in d["rows"]))
+		short = history.get_story(floor.name, part, limit=1)["rows"]
+		self.assertEqual(short[-1].get("args"), {"code": part, "limit": 2})
+		self.assertEqual(history.get_story(floor.name)["rows"], [])
+		self.switch(0, "enable_item_history")
+		self.assertRaises(frappe.PermissionError, history.get_story, floor.name, part)
+
 	def test_a_serial_no_from_receipt_to_customer(self):
 		floor, _slot, (a, b) = self.floor_with_levels("_HI A")
 		part = self.item("_HI Serial", has_serial_no=1)
