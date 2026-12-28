@@ -3,14 +3,26 @@
 ERPNext's till sells from one warehouse (Till Sells From, on a building, floor or zone), not from a shelf. So the total of
 a shop floor is always ERPNext's own, and a shelf's share of it is an estimate: what was on it at its last check or
 refill, less what was sold since. Refill Rules say which items belong on a shelf. Nothing here runs while a till
-sells: everything is worked out when it is looked at. Off until Enable Stock per Shelf from Till Sales is ticked."""
+sells: everything is worked out when it is looked at. Off until Enable Stock per Shelf from Till Sales is ticked.
+Which shelf a piece came from, and what went missing, is in api/losses.py."""
 
 import json
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, flt, fmt_money, get_datetime, now_datetime, nowdate, pretty_date
+from frappe.utils import (
+	add_days,
+	cint,
+	flt,
+	fmt_money,
+	get_datetime,
+	getdate,
+	now_datetime,
+	nowdate,
+	pretty_date,
+)
 
+from warehouse_management.api import losses
 from warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings import (
 	settings_for,
 	settings_names,
@@ -50,7 +62,7 @@ def till_places(levels, flag=None):
 
 
 RULE_FIELDS = ("name", "item_code", "item_name", "stock_uom", "warehouse", "min_qty", "max_qty", "sell_order")
-RULE_FIELDS += ("shelf_qty", "floor_qty", "checked_at", "settled_at")
+RULE_FIELDS += ("shelf_qty", "floor_qty", "checked_at", "settled_at", "tag", "seen_qty", "taken_qty")
 
 
 def _rules(items=None, levels=None, lock=False):
@@ -104,15 +116,45 @@ def _arrived(groups):
 		key = (r.item_code, r.warehouse)
 		if key in since and get_datetime(r.creation) > since[key]:
 			out[key] = out.get(key, 0) + flt(r.actual_qty)
+	for key, qty in losses.written_off(since).items():
+		out[key] = out.get(key, 0) + qty
 	return out
+
+
+def _by_tag(groups):
+	"""{rule: pieces sold with its own Shelf Tag since its shelves were last worked out}."""
+	out = {}
+	since = {}
+	for key, rs in groups.items():
+		if any(r.tag for r in rs) and (at := max((r.settled_at for r in rs if r.settled_at), default=None)):
+			since[key] = get_datetime(at)
+	if since:
+		sales = _sales({w for _i, w in since}, min(since.values()))
+		for key, at in since.items():
+			mine = [s for s in sales if (s.item_code, s.warehouse) == key and s.at > at]
+			out |= losses.tagged(groups[key], mine)
+	return out
+
+
+def _learned(rules):
+	"""The shelves whose WMS Settings let their share of the sales be learned."""
+	shelves = {r.warehouse for r in rules if flt(r.taken_qty) > 0}
+	return (
+		{lv for lv, s in _settings_of(shelves).items() if cint(s.get("learn_shelves"))} if shelves else set()
+	)
 
 
 def work_out(items=None, lock=False):
 	"""Every shelf rule of these items (all without) with `place`, its till warehouse, and `qty`, the estimate of what is
-	on the shelf now. An item's shelves are worked out together: a sale comes off the first that still has some."""
+	on the shelf now. An item's shelves are worked out together: a sale comes off the shelf whose tag was scanned, else
+	off all of them as learned from the checks, else off the first that still has some."""
 	rules = _rules(items, lock=lock)
 	place = till_places({r.warehouse for r in rules})
 	rules = [r for r in rules if r.warehouse in place]
+	if any(r.tag for r in rules):
+		on = till_places({r.warehouse for r in rules if r.tag}, "enable_shelf_tags")
+		for r in rules:
+			r.tag = r.tag if r.warehouse in on else None
 	groups = {}
 	for r in rules:
 		r.place = place[r.warehouse]
@@ -121,6 +163,7 @@ def work_out(items=None, lock=False):
 	arrived = _arrived(
 		{k: max((r.settled_at for r in rs if r.settled_at), default=None) for k, rs in groups.items()}
 	)
+	by_tag, learned = _by_tag(groups), _learned(rules)
 	for key, rs in groups.items():
 		here = max(now.get(key, 0), 0)
 		settled = max((r for r in rs if r.settled_at), key=lambda r: r.settled_at, default=None)
@@ -132,9 +175,10 @@ def work_out(items=None, lock=False):
 			continue
 		sold = max(flt(settled.floor_qty) + arrived.get(key, 0) - here, 0)
 		for r in rs:
-			had = flt(r.shelf_qty)
-			r.qty = flt(max(had - sold, 0), 6)
-			sold = max(sold - had, 0)
+			known = min(by_tag.get(r.name, 0), sold)
+			r.qty = flt(max(flt(r.shelf_qty) - known, 0), 6)
+			sold -= known
+		losses.spread(sold, rs, any(r.warehouse in learned for r in rs))
 	return rules
 
 
@@ -145,6 +189,17 @@ def settle(item_code, change):
 	now = now_datetime()
 	for r in rules:
 		values = change(r) or {}
+		more = {}
+		if "qty" in values and not values.get("checked"):
+			more["seen_qty"] = flt(r.seen_qty) + flt(values["qty"]) - r.qty  # a refill
+		elif "qty" in values:
+			more = {"checked_at": now, "seen_qty": flt(values["qty"])}
+			if (
+				r.checked_at
+			):  # what this shelf really gave since the last check; earlier days count half as much
+				gave = max(flt(r.seen_qty) - flt(values["qty"]), 0)
+				old = flt(r.taken_qty) / (1 if getdate(r.checked_at) == getdate(now) else 2)
+				more["taken_qty"] = flt(old + gave, 6)
 		frappe.db.set_value(
 			"Refill Rule",
 			r.name,
@@ -152,7 +207,7 @@ def settle(item_code, change):
 				"shelf_qty": max(flt(values.get("qty", r.qty)), 0),
 				"floor_qty": stock.get((item_code, r.place), 0),
 				"settled_at": now,
-				**({"checked_at": now} if "qty" in values and values.get("checked") else {}),
+				**more,
 			},
 			update_modified=False,
 		)
@@ -183,7 +238,7 @@ def _sales(places, since, until=None):
 	params = {"places": tuple(set(places)), "since": since, "until": until or "9999-12-31"}
 	one = """
 		SELECT i.item_code, i.item_name, i.stock_uom AS uom, i.warehouse, i.stock_qty AS qty,
-			i.base_net_amount AS amount, TIMESTAMP(p.posting_date, p.posting_time) AS at
+			i.base_net_amount AS amount, i.barcode, p.wt_shelf_tags AS tags, p.name AS voucher, TIMESTAMP(p.posting_date, p.posting_time) AS at
 		FROM `tab{0} Item` i JOIN `tab{0}` p ON p.name = i.parent
 		WHERE p.docstatus = 1 AND i.warehouse IN %(places)s AND p.posting_date >= DATE(%(since)s) AND {1}
 			AND TIMESTAMP(p.posting_date, p.posting_time) > %(since)s
@@ -196,14 +251,31 @@ def _sales(places, since, until=None):
 	)
 
 
-def _shelf_for(rows, levels):
-	"""{(item, till warehouse): the shelf its sales show on}: the first that still has some, else the first."""
-	first = {}
-	for r in work_out({s.item_code for s in rows}) if rows else []:
+def _per_shelf(rows, levels):
+	"""Each sale with the shelves it is put down to, [(row, {shelf: qty})]: the one whose tag was scanned, else all as
+	learned from the checks, else the first that still has some."""
+	rules, first = {}, {}
+	worked = [r for r in work_out({s.item_code for s in rows}) if r.warehouse in levels] if rows else []
+	learned = _learned(worked)
+	for r in worked:
 		key = (r.item_code, r.place)
-		if r.warehouse in levels and (key not in first or (not first[key].qty and r.qty)):
+		rules.setdefault(key, []).append(r)
+		if key not in first or (not first[key].qty and r.qty):
 			first[key] = r
-	return {key: r.warehouse for key, r in first.items()}
+	out = []
+	for s in rows:
+		key, got = (s.item_code, s.warehouse), {}
+		if key in rules:
+			shelf_of = {r.name: r.warehouse for r in rules[key]}
+			got = {shelf_of[n]: q for n, q in losses.tagged(rules[key], [s]).items()}
+			if rest := flt(s.qty) - sum(got.values()):
+				shares = {r.warehouse: flt(r.taken_qty) for r in rules[key] if r.warehouse in learned}
+				shares = shares if sum(shares.values()) else {first[key].warehouse: 1}
+				for lv, share in shares.items():
+					if share:
+						got[lv] = got.get(lv, 0) + rest * share / sum(shares.values())
+		out.append((s, got))
+	return out
 
 
 def _shelves_under(warehouse, flag):
@@ -244,13 +316,13 @@ def sales_look(place, since, value_at=None):
 	today = _sales(place.values(), f"{nowdate()} 00:00:00", now)
 	today = [r for r in today if r.at <= now]
 	new = [r for r in today if r.at > get_datetime(since)]
-	shelf = _shelf_for(today, place)
+	shelf = {id(r): max(got, key=got.get) for r, got in _per_shelf(new[:30], place) if got}
 	out = {
 		"now": str(now),
 		"count": sum(flt(r.qty) for r in today if flt(r.qty) > 0),
 		"moves": [
 			{
-				"levels": [shelf[r.item_code, r.warehouse]] if (r.item_code, r.warehouse) in shelf else [],
+				"levels": [shelf[id(r)]] if id(r) in shelf else [],
 				"text": f"{r.item_name or r.item_code} \u00d7 {flt(r.qty):g}",
 				"label": _("Sold") if flt(r.qty) > 0 else _("Returned"),
 				"at": str(r.at),
@@ -278,20 +350,19 @@ def sales_view(levels, level_of, settings):
 	days = cint(settings.get("sales_days")) or 30
 	place = till_places([lv.name for lv in levels])
 	rows = _sales(place.values(), f"{add_days(nowdate(), -days)} 00:00:00")
-	shelf = _shelf_for(rows, place)
 	sold = {}
-	for r in rows:
-		if lv := shelf.get((r.item_code, r.warehouse)):
+	for r, got in _per_shelf(rows, place):
+		for lv, qty in got.items():
 			s = sold.setdefault(lv, [0, 0])
-			s[0] += flt(r.qty)
-			s[1] += flt(r.amount)
+			s[0] += qty
+			s[1] += flt(r.amount) * qty / flt(r.qty)
 	top = max((s[1] for s in sold.values()), default=0) or 1
 	money = can_see_value(settings)
 	names = (_("Sold least"), _("Little"), _("Some"), _("Much"), _("Best sellers"))
 	return list(zip(HEAT, names, strict=True)), {
 		lv: [
 			min(max(int(amount / top * 5), 0), 4),
-			_("{0} sold in {1} days").format(f"{qty:g}", days)
+			_("{0} sold in {1} days").format(f"{flt(qty, 1):g}", days)
 			+ (f" · {_money(amount, lv)}" if money else ""),
 		]
 		for lv, (qty, amount) in sold.items()
@@ -413,8 +484,8 @@ def get_gaps(warehouse: str):
 
 @frappe.whitelist()
 def get_sizes(warehouse: str):
-	"""Each item with variants as a grid: sizes across, the other attributes down, with what the shelves and the
-	stockroom have of each."""
+	"""Each item with variants as a grid: sizes (or whatever Size Attribute says) across, the other attributes down,
+	with what the shelves and the stockroom have of each."""
 	place = _shelves_under(warehouse, "enable_size_grid")
 	rules = [r for rs in shelf_items(list(place)).values() for r in rs]
 	behind = _behind(rules)
@@ -466,7 +537,9 @@ def get_sizes(warehouse: str):
 		rows.append(
 			{
 				"title": title,
-				"text": _("{0} missing from the shelf").format(gone) if gone else _("All sizes are out"),
+				"text": _("{0} missing from the shelf").format(gone)
+				if gone
+				else _("Every one is on the shelf"),
 				"missing": gone,
 				"grid": {"cols": cols, "lines": [{"label": k, "cells": v} for k, v in g.lines.items()]},
 			}
@@ -474,8 +547,8 @@ def get_sizes(warehouse: str):
 	rows.sort(key=lambda r: (-r["missing"], r["title"]))
 	return {
 		"rows": rows,
-		"note": _("On the shelf / in stock behind. Click a size to go to its shelf.") if rows else None,
-		"none": _("No items with sizes have a Refill Rule here."),
+		"note": _("On the shelf / in stock behind. Click a number to go to its shelf.") if rows else None,
+		"none": _("No items with the attribute {0} have a Refill Rule here.").format(size),
 	}
 
 
@@ -484,7 +557,8 @@ def get_sizes(warehouse: str):
 
 @frappe.whitelist()
 def suggest_checks(warehouse: str | None = None):
-	"""The shelves to check next: never checked first, then the longest ago."""
+	"""The shelves to check next: where goods stopped selling, never checked, where most goes missing, then the longest
+	ago."""
 	from warehouse_management.api.warehouse_3d import _floor_bounds, _permitted_warehouses
 
 	frappe.has_permission("Refill Rule", "read", throw=True)
@@ -498,14 +572,32 @@ def suggest_checks(warehouse: str | None = None):
 	for r in _rules(levels=place):
 		at = str(r.checked_at or "")
 		oldest[r.warehouse] = min(at, oldest.get(r.warehouse, at))
-	where = _where(oldest)
+	watched = {lv: s for lv, s in _settings_of(place).items() if cint(s.get("enable_loss_watch"))}
+	why, risk, stopped = {}, {}, set()
+	if watched:
+		rules = [r for rs in shelf_items(list(watched)).values() for r in rs]
+		why = {
+			r.warehouse: _("{0} stopped selling").format(r.item_name or r.item_code)
+			for r, *_x in losses.quiet(rules)
+		}
+		stopped = set(why)
+		yesterday = str(add_days(now_datetime(), -1))
+		lost = losses.lost_by_shelf(watched, max(cint(s.get("loss_days")) or 90 for s in watched.values()))
+		risk = {lv: -value for lv, (_q, value) in lost.items() if oldest.get(lv, "") < yesterday}
+		for lv in risk:
+			why.setdefault(lv, _("Goods went missing here"))
+	order = sorted(
+		oldest.items(), key=lambda x: (x[0] not in stopped, bool(x[1]), risk.get(x[0], 0), x[1], x[0])
+	)[:CHECKS]
+	where = _where([lv for lv, _at in order])
 	return [
 		{
 			"warehouse": lv,
 			"place": where[lv].text,
 			"checked": pretty_date(at) if at else None,
+			"why": why.get(lv),
 		}
-		for lv, at in sorted(oldest.items(), key=lambda x: (x[1], x[0]))[:CHECKS]
+		for lv, at in order
 	]
 
 
@@ -528,7 +620,12 @@ def get_shelf(warehouse: str):
 @frappe.whitelist(methods=["POST"])
 def check_shelf(warehouse: str, counts: str | dict):
 	"""Record what is really on a shelf: {item: qty}. Only the shelf's share changes, never ERPNext's stock. Returns the
-	items whose shelves now hold more than ERPNext says the shop floor has: those need a real count."""
+	items whose shelves now hold more than ERPNext says the shop floor has (those need a real count), and what was
+	missing, to be given a reason."""
+	return record_counts(warehouse, counts)
+
+
+def record_counts(warehouse, counts, device=None):
 	from warehouse_management.api.move import can_move
 
 	if not can_move():
@@ -540,13 +637,24 @@ def check_shelf(warehouse: str, counts: str | dict):
 	for qty in counts.values():
 		if not isinstance(qty, int | float) or qty < 0:
 			frappe.throw(_("Qty cannot be negative."))
-	too_many = []
+	too_many, short = [], []
+
+	def change(r, qty):
+		if r.warehouse != warehouse:
+			return None
+		found = losses.record(r, qty, device)
+		if found and found.difference < 0:
+			short.append(
+				{"name": found.name, "item_name": r.item_name or r.item_code, "missing": -found.difference}
+			)
+		return {"qty": qty, "checked": 1}
+
 	for item, qty in sorted(counts.items()):  # always in one order, so two checks cannot lock each other
-		settle(item, lambda r, qty=qty: {"qty": qty, "checked": 1} if r.warehouse == warehouse else None)
+		settle(item, lambda r, qty=qty: change(r, qty))
 		rules = work_out({item})
 		place = next(r.place for r in rules if r.warehouse == warehouse)
 		on_shelves = sum(r.qty for r in rules if r.place == place)
 		book = _on_floor({item}, {place}).get((item, place), 0)
 		if on_shelves > book:
 			too_many.append({"item_code": item, "shelves": on_shelves, "book": book})
-	return {"too_many": too_many}
+	return {"too_many": too_many, "short": short, "reasons": losses.reasons_at(warehouse) if short else []}

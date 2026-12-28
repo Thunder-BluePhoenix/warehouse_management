@@ -2042,6 +2042,7 @@ class WmsScan {
 							)
 							.join("<br>"),
 				});
+			if (r.message.short.length) this.ask_reasons(r.message);
 			await this.load_checks();
 		};
 		if (!left) return save();
@@ -2050,6 +2051,35 @@ class WmsScan {
 			save
 		);
 		dialog.confirm_dialog = false; // a stray scan ends with Enter and must not answer Yes
+	}
+
+	// what is missing after a check: it is kept already, the reason can wait or be left out
+	ask_reasons({ short, reasons }) {
+		const dialog = new frappe.ui.Dialog({
+			title: __("Fewer than expected"),
+			fields: short.map((s) => ({
+				fieldname: s.name,
+				fieldtype: "Select",
+				label: __("{0}: {1} missing. Why?", [
+					frappe.utils.escape_html(s.item_name),
+					s.missing,
+				]),
+				options: reasons,
+				default: reasons[0],
+			})),
+			primary_action_label: __("Save"),
+			primary_action: async (values) => {
+				for (const s of short)
+					if (values[s.name] && values[s.name] !== reasons[0])
+						await frappe.xcall("warehouse_management.api.losses.set_reason", {
+							name: s.name,
+							reason: values[s.name],
+						});
+				dialog.hide();
+				this.focus();
+			},
+		});
+		dialog.show();
 	}
 
 	render_shelf(esc) {
@@ -2079,7 +2109,7 @@ class WmsScan {
 					(c) => `<div class="wms-row"><div><b>${esc(c.place)}</b>
 					<div class="text-muted">${
 						c.checked ? __("Last checked {0}", [esc(c.checked)]) : __("Never checked")
-					}</div></div>
+					}${c.why ? ` · <b class="text-danger">${esc(c.why)}</b>` : ""}</div></div>
 					<button class="btn btn-sm btn-default" data-shelf="${esc(c.warehouse)}"
 						aria-label="${esc(__("Check {0}", [c.place]))}">${__("Start")}</button></div>`
 				)

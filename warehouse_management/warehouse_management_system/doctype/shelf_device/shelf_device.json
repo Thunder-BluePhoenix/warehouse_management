@@ -1,0 +1,120 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-28 23:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "device_name",
+  "kind",
+  "location",
+  "enabled",
+  "column_break_1",
+  "secret",
+  "acts_as",
+  "last_at",
+  "last_message"
+ ],
+ "fields": [
+  {
+   "fieldname": "device_name",
+   "fieldtype": "Data",
+   "label": "Name",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "Shelf Sensor\nExit Gate",
+   "default": "Shelf Sensor",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Shelf Sensor: tells how many of each item are on a shelf (a weighing shelf, an RFID reader, a camera). Exit Gate: tells which serial nos are going out."
+  },
+  {
+   "fieldname": "location",
+   "fieldtype": "Link",
+   "label": "Stands At",
+   "options": "Warehouse",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "The shelf, or the entrance."
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "0",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "secret",
+   "fieldtype": "Password",
+   "label": "Signing Secret",
+   "description": "Shared with the device. A message without the right signature is refused."
+  },
+  {
+   "fieldname": "acts_as",
+   "fieldtype": "Link",
+   "label": "Acts As",
+   "options": "User",
+   "reqd": 1,
+   "description": "This user's permissions apply. Only a System Manager may choose somebody else."
+  },
+  {
+   "fieldname": "last_at",
+   "fieldtype": "Int",
+   "label": "Last Message (Unix Time)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_message",
+   "fieldtype": "Small Text",
+   "label": "Last Message",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-28 23:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Warehouse Management System",
+ "name": "Shelf Device",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "role": "System Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "role": "Stock Manager"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "autoname": "field:device_name",
+ "naming_rule": "By fieldname"
+}

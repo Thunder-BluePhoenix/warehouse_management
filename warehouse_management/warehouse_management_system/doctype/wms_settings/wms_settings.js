@@ -3,38 +3,20 @@
 
 const DEMO_API = "warehouse_management.api.demo.";
 
-// What suits each kind of place. Choosing one ticks these and names the places; everything can be changed after.
-const SHOP = [
-	"enable_shop_look",
-	"enable_stacked_floors",
-	"stacked_first",
-	"enable_shelf_stock",
-	"enable_shelf_gaps",
-	"enable_live_sales",
-	"enable_replenishment",
-	"enable_color_by",
-	"enable_sales_view",
-];
-const STORE_TYPES = {
-	Supermarket: {
-		on: [...SHOP, "enable_expiry_view"],
-		names: { zone: "Department", slot: "Aisle", level: "Shelf" },
-	},
-	"Clothing Store": {
-		on: [...SHOP, "enable_size_grid"],
-		names: { zone: "Department", slot: "Stand", level: "Shelf" },
-	},
-	"Other Shop": { on: SHOP, names: { zone: "Department", slot: "Stand", level: "Shelf" } },
-	Mall: { on: SHOP, names: { building: "Mall", zone: "Shop", slot: "Stand", level: "Shelf" } },
-};
-
 frappe.ui.form.on("WMS Settings", {
-	store_type(frm) {
-		const type = STORE_TYPES[frm.doc.store_type];
-		if (!type) return;
-		const values = Object.fromEntries(type.on.filter((f) => !frm.doc[f]).map((f) => [f, 1]));
-		for (const [role, name] of Object.entries(type.names))
-			if (!frm.doc["label_" + role]) values["label_" + role] = __(name);
+	// what suits a kind of business is on its Place Type; everything can be changed after
+	async store_type(frm) {
+		if (!frm.doc.store_type) return;
+		const type = await frappe.db.get_doc("Place Type", frm.doc.store_type);
+		const wanted = Object.entries(type).filter(
+			([field, value]) =>
+				value && /^(enable|label|learn|stacked)_/.test(field) && frm.fields_dict[field]
+		);
+		const values = Object.fromEntries(
+			wanted
+				.filter(([field]) => !frm.doc[field])
+				.map(([field, value]) => [field, value === 1 ? 1 : __(value)])
+		);
 		if (!Object.keys(values).length) return;
 		frm.set_value(values);
 		frappe.show_alert(
@@ -55,6 +37,16 @@ frappe.ui.form.on("WMS Settings", {
 		if (frm.doc.enable_replenishment) {
 			frm.add_custom_button(__("Refill Rules"), () =>
 				frappe.set_route("List", "Refill Rule")
+			);
+		}
+		if (frm.doc.enable_loss_watch) {
+			frm.add_custom_button(__("Shelf Checks"), () =>
+				frappe.set_route("List", "Shelf Check")
+			);
+		}
+		if (frm.doc.enable_shelf_devices) {
+			frm.add_custom_button(__("Shelf Devices"), () =>
+				frappe.set_route("List", "Shelf Device")
 			);
 		}
 		if (

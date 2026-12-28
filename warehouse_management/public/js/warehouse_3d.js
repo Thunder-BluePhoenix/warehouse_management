@@ -73,6 +73,7 @@ const PANELS = {
   docks:{label:'🚚 Dock appointments', api:'docks.get_appointments'},
   gaps:{label:'🛍 Missing from the shelves', api:'shop.get_gaps'},
   sizes:{label:'👕 Size grid', api:'shop.get_sizes'},
+  losses:{label:'🔎 Losses and theft watch', api:'losses.get_losses'},
 };
 const LISTS = {...Object.fromEntries(Object.entries(PANELS).map(([k,p])=>[k, p.label.slice(p.label.indexOf(' ')+1)])), problems:'Open problems', owners:'Zone owners', spots:'Find the best spot', bookings:'Booked levels', tidy:'Tidy-up plan'};
 const fillHex = lv => lv.shelf ? shelfHex(lv) : FCH(lvFill(lv));  // on a shop's shelf full is good, in a rack it is not
@@ -285,10 +286,10 @@ const CSS = `
 .wt-pb.late{border-color:#ef444466;border-left-color:#ef4444}
 .wt-pb-open{float:right;text-decoration:none;color:inherit;padding:0 4px}
 .wt-pb-where{display:block;border:none;background:none;padding:0;color:var(--wt-accent2);font-weight:700;font-size:11px;cursor:pointer;text-align:left}
-.wt-pb-meta{opacity:.7;font-size:10px}
+.wt-pb-meta{opacity:.7;font-size:10px}p.wt-pb-meta{margin-bottom:8px}
 .wt-pb-photos{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
 .wt-pb-photos img{width:52px;height:52px;object-fit:cover;border-radius:5px;display:block}
-.wt-pb-fix{margin-top:6px;height:26px;padding:0 10px;border-radius:5px;border:1px solid #16a34a;background:none;color:#16a34a;font-size:11px;font-weight:700;cursor:pointer}
+.wt-pb-fix{margin:6px 6px 0 0;height:26px;padding:0 10px;border-radius:5px;border:1px solid #16a34a;background:none;color:#16a34a;font-size:11px;font-weight:700;cursor:pointer}
 .wt-im-pb{margin-bottom:10px;color:#4a5568}
 .wt-own{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;font-size:12px;color:var(--wt-text);background:var(--wt-card);border:1px solid var(--wt-cb);border-radius:7px;padding:8px 10px;margin-bottom:7px;font-family:inherit}
 .wt-list-f{display:grid;gap:8px;margin-bottom:12px;font-size:12px}.wt-list-f label{display:grid;gap:3px}
@@ -1674,6 +1675,20 @@ function facings(lv, n) {
   });
   return out.slice(0, n);
 }
+// the shapes goods can have, in a box of 1 x 1 x 1: [[shape, size, middle, more]], several parts make one piece
+const isTin = it => ((it.c||'').length+(it.c||'').charCodeAt((it.c||'x').length-1))%3===0;
+const CUBE = T => new T.BoxGeometry(1,1,1), ROD = T => new T.CylinderGeometry(.5,.5,1,14), GLOSS = {mat:{roughness:.3}};
+const LOOKS = {
+  'Box':[[CUBE, [1,1,1]]],
+  'Can':[[ROD, [.9,.86,.8], [0,.43,0], GLOSS]],
+  'Bottle':[[ROD, [.8,.66,.62], [0,.33,0], GLOSS], [ROD, [.3,.24,.24], [0,.76,0], GLOSS], [ROD, [.36,.08,.28], [0,.92,0], {c:0xf1f5f9}]],
+  'Book':[[CUBE, [.42,1,.8], [-.26,.5,0]], [CUBE, [.36,.9,.8], [.16,.45,0]]],
+  'Flat Pack':[[CUBE, [1,.92,.12], [0,.46,.2], GLOSS], [CUBE, [.88,.76,.02], [0,.48,.275], {c:0x0f172a, mat:{roughness:.15, metalness:.3}}]],
+  'Ball':[[T => new T.SphereGeometry(.5,16,12), [1,1,1], [0,.5,0], {round:1, mat:{roughness:.45}}]],
+  'Furniture':[[CUBE, [1,.34,.95], [0,.27,0], {mat:{roughness:.95}}], [CUBE, [1,.72,.24], [0,.64,-.36], {mat:{roughness:.95}}], [CUBE, [.12,.5,.95], [-.45,.4,0], {mat:{roughness:.95}}],
+    [CUBE, [.12,.5,.95], [.45,.4,0], {mat:{roughness:.95}}], [CUBE, [.9,.1,.8], [0,.05,0], {c:0x44403c}]],
+  'Big Item':[[CUBE, [.9,1,.9], [0,.5,0], GLOSS], [CUBE, [.03,.5,.04], [.34,.55,.47], {c:0x334155}]],
+};
 const boxM = (w,h,d,mat) => { const m=new window.THREE.Mesh(new window.THREE.BoxGeometry(w,h,d), mat); m.castShadow=m.receiveShadow=true; return m; };
 const paint = (color, more={}) => new window.THREE.MeshStandardMaterial({color, roughness:.7, metalness:.05, ...more});
 
@@ -1728,30 +1743,38 @@ Object.assign(ThreeEngine.prototype, {
   goodsHex(it, lv) { return byFill() ? goodsHex(it) : lvColInt(lv); },
 
   fixture(sl, cx, cz, w, d, shop) {
-    const kind=sl.fixture || (sl.levels.length ? (shop.type==='Clothing Store' ? 'Clothes Rail' : 'Shelf') : 'Table');
+    const kind=sl.fixture || (sl.levels.length ? (shop.fixture||'Shelf') : 'Table');
     const home=this._tgt, g=new window.THREE.Group(); g.position.set(cx,0,cz); home.add(g); this._tgt=g;
     const turned=d>w && kind!=='Entrance' && kind!=='Till';  // long side along X, whichever way it stands
     if (turned) { g.rotation.y=Math.PI/2; [w,d]=[d,w]; }
-    const top=({'Shelf':this.gondola, 'Fridge':this.fridge, 'Clothes Rail':this.rail, 'Table':this.table, 'Fruit Stand':this.crates, 'Till':this.till, 'Entrance':this.entrance}[kind]||this.gondola).call(this, sl, w, d, shop);
+    const top=({'Shelf':this.gondola, 'Fridge':this.fridge, 'Clothes Rail':this.rail, 'Table':this.table, 'Fruit Stand':this.crates, 'Display Table':this.displayTable, 'Glass Case':this.glassCase, 'Wall Hooks':this.hooks, 'Drawers':this.drawers, 'Pallet':this.pallet, 'Floor Display':this.floorDisplay, 'Till':this.till, 'Entrance':this.entrance}[kind]||this.gondola).call(this, sl, w, d, shop);
     if (top && !['Till','Entrance'].includes(kind) && sl.label) {
       const b=this.board(sl.label, .34, {bg:sl.colour||shop.colour, width:w*.8}); b.position.set(0, top+.32, 0); g.add(b);
     }
     this._tgt=home;
   },
 
+  // goods in the shape their Item says (Drawn on the Map As), else a packet or a tin: [{it, x, y, z, w, h, d, ry}], y at the bottom
+  goods(lv, list) {
+    const THREE=window.THREE, by={};
+    list.forEach(p=>{ if (p.it) { const k=LOOKS[p.it.look] ? p.it.look : isTin(p.it) ? 'Can' : 'Box'; (by[k]=by[k]||[]).push(p); } });
+    Object.entries(by).forEach(([k, ps])=>LOOKS[k].forEach(([geo, [w,h,d], [dx,y,dz]=[0,.5,0], more={}])=>this.many(geo(THREE), ps.map(p=>{
+      const s=more.round ? Math.min(p.w, p.h, p.d) : 0, c=Math.cos(p.ry||0), n=Math.sin(p.ry||0), ox=dx*p.w, oz=dz*p.d;
+      return {x:p.x+ox*c+oz*n, y:p.y+(s ? s/2 : y*p.h), z:p.z+oz*c-ox*n, ry:p.ry||0, s:s ? [s,s,s] : [w*p.w, h*p.h, d*p.d], c:(byFill() && more.c) || this.goodsHex(p.it, lv)};
+    }), more.mat)));
+  },
+
   // packets and bottles side by side; `sides` 1 or 2
   shelfGoods(lv, y, w, d, h, sides, seed) {
-    const THREE=window.THREE, boxes=[], tins=[], step=.24, n=Math.min(60, Math.max(3, Math.floor((w-.1)/step)));
+    const step=.24, list=[], n=Math.min(60, Math.max(3, Math.floor((w-.1)/step)));
     const pitch=(w-.1)/n, deep=sides>1 ? d/2-.09 : d-.12;
     for (let s=0;s<sides;s++) facings(lv, n).forEach((it,i)=>{
       if (!it) return;
-      const c=this.goodsHex(it, lv), tin=((it.c||'').length+(it.c||'').charCodeAt((it.c||'x').length-1))%3===0, x=-w/2+.05+pitch*(i+.5);
+      const x=-w/2+.05+pitch*(i+.5);
       const hh=h*(.62+.22*(((it.c||'').length*7+seed)%5)/5), z=sides>1 ? (s?-1:1)*(d/4+.02) : .02;
-      (tin?tins:boxes).push({x, y:y+hh/2, z, s:tin?[pitch*.8, hh*.86, Math.min(deep,.42)]:[pitch*.88, hh, deep], c});
-      if (tin) tins[tins.length-1].y=y+hh*.43;
+      list.push({it, x, y, z, w:pitch*.88, h:hh, d:deep});
     });
-    this.many(new THREE.BoxGeometry(1,1,1), boxes);
-    this.many(new THREE.CylinderGeometry(.5,.5,1,14), tins, {roughness:.3});
+    this.goods(lv, list);
   },
 
   gondola(sl, w, d) {
@@ -1839,6 +1862,100 @@ Object.assign(ThreeEngine.prototype, {
       this.shelfPart(sl, lv, i, {x:cx,y:H+.18,z:0,w:part-.03,h:.5,d}, {size:[part-.05,.07,.04], at:[cx,H-.05,d/2+.02]});
     });
     return H+.55;
+  },
+
+  // a clean table with every piece on its own: phones, screens, gifts
+  displayTable(sl, w, d) {
+    const n=Math.max(1, sl.levels.length), H=.82, part=w/n, white=()=>paint(0xf1f5f9, {roughness:.35});
+    this.put(boxM(w, .05, d, white()), 0, H, 0);
+    [-1,1].forEach(s=>this.put(boxM(.06, H, d*.7, white()), s*(w/2-.2), H/2, 0));
+    sl.levels.forEach((lv,i)=>{
+      const x0=-w/2+part*i, cols=Math.max(2, Math.floor(part/.36)), rows=Math.max(1, Math.floor(d/.5)), cw=part/cols, cd=d/rows;
+      this.shelfPart(sl, lv, i, {x:x0+part/2,y:H+.24,z:0,w:part-.02,h:.46,d}, {size:[part-.04,.04,d+.03], at:[x0+part/2,H-.02,0]});
+      this.goods(lv, facings(lv, cols*rows).map((it,k)=>({it, x:x0+cw*((k%cols)+.5), y:H+.03, z:-d/2+cd*(Math.floor(k/cols)+.5), w:cw*.62, h:.24, d:Math.min(cd*.5,.3)})));
+    });
+    return H+.4;
+  },
+
+  // small and valuable things on lit trays behind glass
+  glassCase(sl, w, d) {
+    const n=Math.max(1, sl.levels.length), LH=.3, base=.62, H=base+n*LH+.06, wood=paint(0x3b2a20, {roughness:.45});
+    this.put(boxM(w, base, d, wood), 0, base/2, 0);
+    this.put(boxM(w, .05, d, wood), 0, H-.025, 0);
+    [[-1,-1],[-1,1],[1,-1],[1,1]].forEach(([a,b])=>this.put(boxM(.035, H-base, .035, paint(0xd4af37, {metalness:.8, roughness:.3})), a*(w/2-.02), (H+base)/2, b*(d/2-.02)));
+    sl.levels.forEach((lv,i)=>{
+      const y=base+i*LH, cols=Math.max(4, Math.min(24, Math.floor((w-.1)/.16))), rows=Math.max(2, Math.floor(d/.2)), cw=(w-.12)/cols, cd=(d-.12)/rows;
+      this.put(boxM(w-.06, .02, d-.06, paint(0xfaf5ef, {emissive:0xfff7ed, emissiveIntensity:.35})), 0, y+.03, 0);
+      this.shelfPart(sl, lv, i, {x:0,y:y+LH/2,z:0,w,h:LH-.02,d:d+.02}, {size:[w-.05,.04,d+.02], at:[0,y+.005,0]});
+      this.goods(lv, facings(lv, cols*rows).map((it,k)=>({it, x:-w/2+.06+cw*((k%cols)+.5), y:y+.04, z:-d/2+.06+cd*(Math.floor(k/cols)+.5), w:cw*.5, h:.09, d:cd*.5})));
+    });
+    const glass=new window.THREE.Mesh(new window.THREE.BoxGeometry(w-.01, H-base-.05, d-.01), new window.THREE.MeshStandardMaterial({color:0xe0f2fe, transparent:true, opacity:.14, roughness:.05, metalness:.3, depthWrite:false}));
+    this.put(glass, 0, (H+base)/2-.02, 0);
+    return H;
+  },
+
+  // a board with hooks: tools, cables, cards, toys. Seen from both sides
+  hooks(sl, w, d) {
+    const n=Math.max(1, sl.levels.length), LH=.48, base=.16, H=base+n*LH+.05, steel=()=>paint(0x94a3b8, {metalness:.8, roughness:.3});
+    this.put(boxM(w, base, Math.min(d,.8), paint(0x475569)), 0, base/2, 0);
+    this.put(boxM(w, H-base, .05, paint(store.isDark?0xcbd5e1:0xaab4c2, {roughness:.9})), 0, (H+base)/2, 0);
+    sl.levels.forEach((lv,i)=>{
+      const y=base+i*LH, cols=Math.max(3, Math.min(40, Math.floor((w-.1)/.2))), cw=(w-.1)/cols, list=[], rods=[], its=facings(lv, cols*3);
+      [1,-1].forEach(s=>{
+        for (let c=0;c<cols;c++) rods.push({x:-w/2+.05+cw*(c+.5), y:y+LH-.07, z:s*.17, s:[.012,.012,.3], c:0xe2e8f0});
+        its.forEach((it,k)=>{ const c=Math.floor(k/3), h=.22+.1*((c*5+i)%4)/4; list.push({it, x:-w/2+.05+cw*(c+.5), y:y+LH-.09-h, z:s*(.09+.09*(k%3)), w:cw*.74, h, d:.05}); });
+      });
+      this.many(new window.THREE.BoxGeometry(1,1,1), rods, {metalness:.8, roughness:.3});
+      this.shelfPart(sl, lv, i, {x:0,y:y+LH/2,z:0,w,h:LH-.02,d:Math.min(d,.75)}, {size:[w-.02,.035,.09], at:[0,y+LH-.01,0]});
+      this.goods(lv, list);
+    });
+    this.put(boxM(w, .05, .1, steel()), 0, H, 0);
+    return H;
+  },
+
+  // a cabinet of drawers: medicines, screws, spare parts. A closed front has goods, an open dark one is empty
+  drawers(sl, w, d) {
+    const n=Math.max(1, sl.levels.length), LH=.4, base=.12, H=base+n*LH+.05, body=paint(0xe2e8f0, {roughness:.5});
+    this.put(boxM(w, H, d*.9, body), 0, H/2, 0);
+    sl.levels.forEach((lv,i)=>{
+      const y=base+i*LH, cols=Math.max(3, Math.min(30, Math.floor((w-.06)/.3))), cw=(w-.06)/cols, rh=(LH-.06)/2, fronts=[], grips=[];
+      facings(lv, cols*2).forEach((it,k)=>[1,-1].forEach(s=>{
+        const x=-w/2+.03+cw*((k%cols)+.5), yy=y+.05+rh*(Math.floor(k/cols)+.5);
+        fronts.push({x, y:yy, z:s*(d*.45+(it?.012:-.004)), s:[cw*.9,rh*.86,.04], c:it?this.goodsHex(it, lv):0x475569});
+        if (it) grips.push({x, y:yy+rh*.12, z:s*(d*.45+.042), s:[cw*.34,.02,.03], c:0xf8fafc});
+      }));
+      this.many(new window.THREE.BoxGeometry(1,1,1), fronts, {roughness:.5});
+      this.many(new window.THREE.BoxGeometry(1,1,1), grips, {metalness:.7, roughness:.3});
+      this.shelfPart(sl, lv, i, {x:0,y:y+LH/2,z:0,w,h:LH-.02,d:d+.04}, {size:[w+.01,.04,d*.9+.02], at:[0,y+.01,0]});
+    });
+    return H;
+  },
+
+  // cartons on wooden pallets, one level beside the other
+  pallet(sl, w, d) {
+    const n=Math.max(1, sl.levels.length), part=w/n, wood=()=>paint(0xb08d57, {roughness:.85});
+    sl.levels.forEach((lv,i)=>{
+      const x0=-w/2+part*i, cx=x0+part/2, cols=Math.max(2, Math.floor((part-.1)/.42)), rows=Math.max(1, Math.floor(d/.42)), cw=(part-.12)/cols, cd=(d-.06)/rows;
+      [-1,0,1].forEach(s=>this.put(boxM(part-.1, .09, .1, wood()), cx, .045, s*(d/2-.08)));
+      for (let k=0;k<5;k++) this.put(boxM((part-.1)/6, .03, d-.04, wood()), x0+.05+(part-.1)*(k+.5)/5, .105, 0);
+      this.shelfPart(sl, lv, i, {x:cx,y:.66,z:0,w:part-.04,h:1.08,d}, {size:[part-.08,.04,d+.02], at:[cx,.02,0]});
+      // from the bottom up, so that an empty place is on top
+      const its=facings(lv, cols*rows*3);
+      this.goods(lv, its.filter(Boolean).map((it,k)=>({it, x:x0+.06+cw*((k%cols)+.5), y:.125+.34*Math.floor(k/(cols*rows)), z:-d/2+.03+cd*(Math.floor(k/cols)%rows+.5), w:cw*.95, h:.32, d:cd*.95})));
+    });
+    return 1.2;
+  },
+
+  // big pieces that stand on their own: sofas, machines, bicycles
+  floorDisplay(sl, w, d) {
+    const n=Math.max(1, sl.levels.length), part=w/n;
+    this.put(boxM(w, .08, d, paint(0xe7e0d6, {roughness:.9})), 0, .04, 0);
+    sl.levels.forEach((lv,i)=>{
+      const x0=-w/2+part*i, cx=x0+part/2, cols=Math.max(1, Math.round(part/1.5)), cw=part/cols;
+      this.shelfPart(sl, lv, i, {x:cx,y:.6,z:0,w:part-.04,h:1.05,d}, {size:[part-.05,.05,d+.03], at:[cx,.03,0]});
+      this.goods(lv, facings(lv, cols).map((it,k)=>({it:it&&{...it, look:it.look||'Furniture'}, x:x0+cw*(k+.5), y:.08, z:0, w:Math.min(cw*.84,1.9), h:it&&it.look==='Big Item'?1.45:.85, d:Math.min(d*.8,.95)})));
+    });
+    return sl.levels.some(lv=>(lv.items||[]).some(i=>i.look==='Big Item')) ? 1.6 : 1.25;
   },
 
   till(sl, w, d, shop) {
@@ -2338,6 +2455,15 @@ const actions = {
       else if (store.curView==='3d') engine.drawPins();
     } catch(e) { store.panel=null; notify(e.message||'Could not open the list', 'red'); }
     finally { store.panelBusy=false; }
+  },
+
+  async doRow(d) {  // a button that came with a row of the list
+    if (!confirm(d.ask)) return;
+    try {
+      const r=await apiCall('warehouse_management.api.'+d.method, d.args);
+      notify(r.message); if (r.link) window.open(r.link, '_blank');
+      actions.loadPanel();
+    } catch(e) { notify(e.message||'Could not do it', 'red'); }
   },
 
   // ── space: best spot, bookings, tidy-up ──
@@ -3667,6 +3793,7 @@ const ListPanel = defineComponent({
             <span v-if="r.bad" class="wt-own-bad"><i>Needs attention</i></span>
             <div><button v-if="r.warehouse" class="wt-pb-fix" @click="actions.goToHit(r)">Show</button>
               <button v-if="r.args" class="wt-pb-fix" @click="actions.loadPanel(r.args)">Open</button>
+              <button v-if="r.do" class="wt-pb-fix" @click="actions.doRow(r.do)">{{r.do.label}}</button>
               <button v-if="r.move && store.canMove && prof(curWs()).moves" class="wt-pb-fix" @click="actions.tidyMove({...r.move, source:r.warehouse, floor:r.floor, slot:r.slot})">{{store.panel.act||'Move'}}</button>
               <a v-if="r.link" class="wt-pb-fix" target="_blank" :href="r.link">Open</a></div>
           </div>

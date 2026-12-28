@@ -570,6 +570,7 @@ def _shelf_rows(shelf):
 			"t": None,
 			"shelf": 1,  # an estimate, and not to be moved as stock of this warehouse
 			"max": flt(r.max_qty),
+			"look": frappe.get_cached_value("Item", r.item_code, "wt_look"),
 		}
 		for r in shelf
 	]
@@ -739,6 +740,7 @@ PANELS = {
 	"docks": "enable_dock_appointments",
 	"gaps": "enable_shelf_gaps",
 	"sizes": "enable_size_grid",
+	"losses": "enable_loss_watch",
 }
 # the reports the map links to: {name: its checkbox in WMS Settings}
 REPORTS = {
@@ -756,7 +758,9 @@ def _profile(settings):
 	return {
 		"shop": cint(settings.get("enable_shop_look"))
 		and {
-			"type": settings.store_type,
+			"fixture": frappe.get_cached_value("Place Type", settings.store_type, "default_fixture")
+			if settings.store_type
+			else None,
 			"colour": settings.shop_colour or "#2563eb",
 			"logo": settings.shop_logo,
 		},
@@ -779,7 +783,7 @@ def _profile(settings):
 		"panels": [
 			panel
 			for panel, flag in PANELS.items()
-			if cint(settings.get(flag)) and (shelves or panel not in ("gaps", "sizes"))
+			if cint(settings.get(flag)) and (shelves or panel not in ("gaps", "sizes", "losses"))
 		],
 		"replay_days": cint(settings.get("replay_days")) or 90,
 		"plans": cint(settings.get("enable_floor_plan")),

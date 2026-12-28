@@ -50,7 +50,7 @@ fixtures = [
 # webform_include_css = {"doctype": "public/css/doctype.css"}
 
 # include js in page
-# page_js = {"page" : "public/js/file.js"}
+page_js = {"point-of-sale": "public/js/till_tags.js"}
 
 # include js in doctype views
 # doctype_js = {"doctype" : "public/js/doctype.js"}
@@ -124,9 +124,13 @@ jinja = {
 # ------------
 
 # before_install = "warehouse_management.install.before_install"
-after_install = (
-	"warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings.ensure_default"
-)
+after_install = [
+	"warehouse_management.warehouse_management_system.doctype.place_type.place_type.ensure_types",
+	"warehouse_management.warehouse_management_system.doctype.wms_settings.wms_settings.ensure_default",
+]
+after_migrate = [
+	"warehouse_management.warehouse_management_system.doctype.place_type.place_type.ensure_types"
+]
 
 # Uninstallation
 # ------------
