@@ -454,7 +454,7 @@ def _settings(level):
 		enable_color_by=1, enable_sales_view=1, enable_idle_view=1, enable_shop_look=1, enable_stacked_floors=1,
 		stacked_first=1, enable_shelf_stock=1, enable_shelf_gaps=1, enable_live_sales=1, enable_replenishment=1,
 		enable_wall_screen=1, enable_problem_pins=1, enable_scan_to_see=1, enable_map_moves=1,
-		learn_shelves=1, enable_shelf_tags=1, enable_loss_watch=1,
+		learn_shelves=1, enable_shelf_tags=1, enable_loss_watch=1, enable_item_history=1,
 		refill_from=level("Demo Building"), label_zone="Department", label_level="Shelf",
 	)  # fmt: skip
 	frappe.get_doc(

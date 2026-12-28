@@ -96,7 +96,7 @@ def answer(text):
 		title = name if kind == "Item" else f"{ref} ({name})"
 		lines.append(f"{title}: {sum(flt(p['qty']) for p in places):g} {uom}")
 		for p in sorted(places, key=lambda p: -flt(p["qty"]))[:5]:
-			where = [p.get("floor_name"), p.get("slot_label"), p["warehouse"], p.get("tote")]
+			where = [p.get("floor_name"), p.get("slot_label"), p["warehouse"], p.get("tote"), p.get("note")]
 			lines.append(f"- {flt(p['qty']):g}: " + " / ".join(w for w in where if w))
 		if len(places) > 5:
 			lines.append(_("- and {0} more places").format(len(places) - 5))

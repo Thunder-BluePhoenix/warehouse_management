@@ -74,6 +74,7 @@ const PANELS = {
   gaps:{label:'🛍 Missing from the shelves', api:'shop.get_gaps'},
   sizes:{label:'👕 Size grid', api:'shop.get_sizes'},
   losses:{label:'🔎 Losses and theft watch', api:'losses.get_losses'},
+  story:{label:'📜 Where did it go?', api:'history.get_story', ask:[['code','Item, serial no or batch',{}]]},
 };
 const LISTS = {...Object.fromEntries(Object.entries(PANELS).map(([k,p])=>[k, p.label.slice(p.label.indexOf(' ')+1)])), problems:'Open problems', owners:'Zone owners', spots:'Find the best spot', bookings:'Booked levels', tidy:'Tidy-up plan'};
 const fillHex = lv => lv.shelf ? shelfHex(lv) : FCH(lvFill(lv));  // on a shop's shelf full is good, in a rack it is not
@@ -272,11 +273,14 @@ const CSS = `
 #wt-search-ico{position:absolute;left:8px;top:50%;transform:translateY(-50%);font-size:11px;color:var(--wt-text3);pointer-events:none}
 #wt-search-clear{position:absolute;right:7px;top:50%;transform:translateY(-50%);font-size:11px;color:var(--wt-text3);cursor:pointer;background:none;border:none;padding:0;line-height:1}
 #wt-search-clear:hover{color:var(--wt-text)}
-#wt-hits{position:absolute;top:32px;left:0;width:min(400px,calc(100vw - 32px));max-height:320px;overflow-y:auto;background:var(--wt-bg2);border:1px solid var(--wt-border);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:40}
-.wt-hit{padding:7px 10px;border-bottom:1px solid var(--wt-border);cursor:pointer;font-size:11px;color:var(--wt-text)}
-.wt-hit:hover{background:var(--wt-card)}
+#wt-hits{position:absolute;top:32px;left:0;width:min(440px,calc(100vw - 32px));max-height:min(560px,70vh);overflow-y:auto;background:var(--wt-bg2);border:1px solid var(--wt-border);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:40}
+.wt-found{padding:8px 10px;border-bottom:1px solid var(--wt-border);font-size:12px;color:var(--wt-text)}
+.wt-found-hd{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}.wt-found-hd .wt-pb-fix{margin:0;flex:none}.wt-found-hd .wt-hit-where{display:block}
+.wt-found-sum{margin:3px 0 4px;color:var(--wt-text2)}.wt-found-sum b{color:var(--wt-text)}
+.wt-place{display:flex;gap:8px;width:100%;text-align:left;background:none;border:0;border-radius:5px;padding:4px 6px;color:var(--wt-text);font:inherit;font-size:11px;cursor:pointer}
+.wt-place:hover:not(:disabled){background:var(--wt-card)}.wt-place:disabled{cursor:default}
+.wt-place b{min-width:38px;text-align:right}.wt-place b.neg{color:#ef4444}.wt-place span{color:var(--wt-text2)}.wt-place i{display:block;font-style:normal;color:#d97706}
 .wt-hit-kind{font-size:9px;font-weight:700;color:var(--wt-accent2);text-transform:uppercase}
-.wt-hit-qty{color:var(--wt-text3)}
 .wt-hit-where{font-size:10px;color:var(--wt-text2);margin-top:2px}
 .wt-hit-more{padding:6px 10px;font-size:10px;color:var(--wt-text3)}
 #wt-list{position:absolute;right:0;top:0;bottom:0;width:min(300px,100%);background:var(--wt-bg2);border-left:1px solid var(--wt-border);z-index:21;overflow-y:auto;padding:12px}
@@ -979,6 +983,8 @@ const store = reactive({
   imAllItems: {},     // level warehouse -> full item list, loaded on demand
   v2Mode: '',  // 2D: cards, plan or bins; '' until one is chosen: where 2D opens (mode() in View2D)
   searchHits: [],     // serial / batch / item hits across floors (server)
+  found: null,        // the same by item, with totals: {items, others, more}
+  foundAll: null,     // the item whose places are all shown
   searchOpen: false,
   toast: null,
   ready: false, pendingHit: null,  // a level another page asked for ({floor, slot, warehouse}) before the map was up
@@ -987,7 +993,7 @@ const store = reactive({
 /* ─────────────────────────────────────────────────────────────
    COMPUTED HELPERS
 ───────────────────────────────────────────────────────────── */
-function filteredSlots() {
+function filteredSlots() {  // 2D greys out the others
   if (!store.searchQuery) return store.slots;
   const q = store.searchQuery.toLowerCase();
   const hitWh = new Set(store.searchHits.map(h=>h.warehouse));
@@ -1110,7 +1116,7 @@ class ThreeEngine {
     loop();
   }
 
-  // the wall screen: goods moved here
+  // the wall screen: goods moved here; the search: goods are here
   light(levels, ms=9000) {
     Object.entries(this.meshMap).forEach(([k,d])=>{ if (levels.includes(d.lv.wh)) this.lit[k]=performance.now()+ms; });
   }
@@ -1119,7 +1125,7 @@ class ThreeEngine {
     Object.entries(this.lit).forEach(([k,until])=>{
       const d=this.meshMap[k];
       if (!d || now>until) { delete this.lit[k]; if (d) this.highlight(store.selKey); return; }
-      d.shellM.material.color.setHex(0xfde047);
+      d.shellM.material.color.setHex(until===Infinity ? 0x38bdf8 : 0xfde047);  // found by the search : just moved
       d.shellM.material.opacity=.35+.45*Math.abs(Math.sin(now*.004));
     });
   }
@@ -1131,7 +1137,7 @@ class ThreeEngine {
     this.pins=[];
     if (this.path) { this.rootGrp.remove(this.path); this.path.geometry.dispose(); this.path.material.dispose(); this.path=null; }
     const points=safetyPoints(), walk=walkPath();
-    if (!store.problems.length && !points.length && walk.length<2) return;
+    if (!store.problems.length && !points.length && walk.length<2 && !store.searchHits.length) return;
     this.rootGrp.updateWorldMatrix(true, true);
     const all=Object.values(this.meshMap), done=new Set(), THREE=window.THREE;
     const spot=wh=>all.find(x=>x.lv.wh===wh) || all.filter(x=>x.slot.wh===wh).pop();
@@ -1155,6 +1161,15 @@ class ThreeEngine {
       sp.material.sizeAttenuation=false;  // the same size on screen however far away: .024 of the distance
       this.rootGrp.worldToLocal(d.proxy.getWorldPosition(sp.position));
       sp.position.y+=.6;
+      this.rootGrp.add(sp); this.pins.push(sp);
+    });
+    const at={};  // one pin on each rack or stand, however many of its levels hold it
+    store.searchHits.forEach(h=>{ const d=spot(h.warehouse); if (d) (at[d.slot.wh]=at[d.slot.wh]||{d, hs:[]}).hs.push(h); });
+    Object.values(at).forEach(({d, hs})=>{
+      const one=hs.every(h=>h.item && h.item===hs[0].item && h.kind===hs[0].kind);
+      const sp=this.label('📍 '+(one ? fmt(hs.reduce((n,h)=>n+h.qty, 0)) : hs.length>1 ? new Set(hs.map(h=>h.ref)).size+' found' : hs[0].ref), .026, '#7dd3fc');
+      sp.material.sizeAttenuation=false; sp.center.set(.5, -.7); sp.renderOrder=11;  // above a problem's pin
+      this.rootGrp.worldToLocal(d.proxy.getWorldPosition(sp.position)); sp.position.y+=.6;
       this.rootGrp.add(sp); this.pins.push(sp);
     });
   }
@@ -2068,10 +2083,11 @@ function mapLayout(data, stack=false) {
   return {nodes, kids, root};
 }
 
-// the open view drawn again: the map of a warehouse, or one Floor's racks (search-filtered)
+// the open view drawn again: the map of a warehouse, or one Floor's racks; what the search found is lit and pinned
 function redraw(keepCamera=false) {
   if (store.mapMode && store.mapData) engine.buildMap(store.mapData, keepCamera);
-  else engine.buildScene(filteredSlots(), keepCamera);
+  else engine.buildScene(store.slots, keepCamera);
+  if (store.searchHits.length) engine.light(store.searchHits.map(h=>h.warehouse), Infinity);  // as long as the search is on
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -3057,26 +3073,33 @@ const actions = {
 
   async applySearch(q) {
     store.searchQuery=q?q.toLowerCase():'';
-    store.searchHits=[];
+    store.searchHits=[]; store.found=null; store.foundAll=null; engine.lit={};
     if (q && q.length>=2) {
       try {
-        const hits = (await call('find_locations',{query:q})) || [];
+        const d = await call('search',{query:q});
         if (store.searchQuery !== q.toLowerCase()) return;  // a newer search superseded this one
-        store.searchHits = hits;
-      } catch(e){ console.error('WT: search', e); }
+        store.found = d;
+        store.searchHits = [...d.items.flatMap(i=>i.places), ...d.others].filter(h=>h.warehouse);
+      } catch(e){ console.error('WT: search', e); notify('Could not search: '+(e.message||e), 'red'); }
     }
-    store.searchOpen = store.searchHits.length>0;
+    store.searchOpen = !!store.found;
     if (store.curView==='3d') redraw();
     // 2D re-renders reactively. A single hit on this floor: go straight to it.
     const here = store.searchHits.filter(h=>h.floor && h.floor===store.curGrp?.id);
-    if (here.length===1 && store.searchHits.length===1) { store.searchOpen=false; actions.focusLevel(here[0].slot, here[0].warehouse); }
+    if (here.length===1 && store.searchHits.length===1 && !store.found.items.length) { store.searchOpen=false; actions.focusLevel(here[0].slot, here[0].warehouse); }
   },
 
   clearSearch() {
     store.searchQuery='';
-    store.searchHits=[];
+    store.searchHits=[]; store.found=null; engine.lit={};
     store.searchOpen=false;
     if (store.curView==='3d') redraw();
+  },
+
+  // the whole story of an item, serial no or batch, beside the map
+  openStory(code) {
+    store.searchOpen=false; store.panelArgs={code};
+    if (store.listOpen==='story') actions.loadPanel(); else actions.openList('story');
   },
 
   async goToHit(h) {
@@ -3555,8 +3578,12 @@ const TopBar = defineComponent({
       searchVal.value='';
       actions.clearSearch();
     }
+    const again = () => { const q=searchVal.value.trim(); if (q && !store.searchOpen) actions.applySearch(q); };  // the stock may have moved
+    const canStory = () => (prof(curWs()).panels||[]).includes('story');
+    const placesOf = it => store.found.items.length<4 || store.foundAll===it.code ? it.places : it.places.slice(0,3);
+    const whereIs = h => [h.floor_name, ...(h.zone_path||[]), h.slot_label, shortWh(h.warehouse), h.tote ? '🧺 '+h.tote : ''].filter((x,i,a)=>x && a.indexOf(x)===i).join(' › ');
     // the standalone page (/warehouse-3d, opened from the apps screen) has no desk navbar: offer the way back
-    return { canStack, stackOn, store, hud, searchVal, onSearch, clearSearch, actions, fmtK, fmt, shortWh, inDesk: !!window.frappe };
+    return { canStack, stackOn, store, hud, searchVal, onSearch, clearSearch, again, canStory, placesOf, whereIs, actions, fmtK, fmt, shortWh, inDesk: !!window.frappe };
   },
   template: `
     <div id="wt-top">
@@ -3582,14 +3609,25 @@ const TopBar = defineComponent({
       <div id="wt-search-wrap">
         <span id="wt-search-ico">🔍</span>
         <input id="wt-search" type="text" placeholder="Search item, serial or batch…" autocomplete="off"
-          :value="searchVal" @input="onSearch"/>
+          :value="searchVal" @input="onSearch" @focus="again"/>
         <button v-if="searchVal" id="wt-search-clear" @click="clearSearch">✕</button>
         <div v-if="store.searchOpen" id="wt-hits">
-          <div v-for="(h,i) in store.searchHits.slice(0,12)" :key="i" class="wt-hit" @click="actions.goToHit(h)">
-            <div><span class="wt-hit-kind">{{h.kind}}</span> <b>{{h.ref}}</b> <span class="wt-hit-qty">× {{fmt(h.qty)}}</span></div>
-            <div class="wt-hit-where">{{h.floor_name||('Not in a 3D ' + l('Floor'))}}<span v-for="z in (h.zone_path||[])"> › {{z}}</span><span v-if="h.slot_label"> › {{h.slot_label}}</span> / {{shortWh(h.warehouse)}}</div>
+          <div v-for="it in store.found.items" :key="it.code" class="wt-found">
+            <div class="wt-found-hd"><div><b>{{it.name}}</b><span v-if="it.name!==it.code" class="wt-hit-where">{{it.code}}</span></div>
+              <button v-if="canStory()" class="wt-pb-fix" @click="actions.openStory(it.code)">Where did it go?</button></div>
+            <div class="wt-found-sum"><b>{{fmt(it.total)}} {{it.uom}}</b> in stock<template v-if="it.places.length">, <b>{{fmt(it.free)}}</b> free</template></div>
+            <button v-for="(h,i) in placesOf(it)" :key="i" class="wt-place" :disabled="!h.floor" @click="actions.goToHit(h)">
+              <b :class="h.qty<0?'neg':''">{{fmt(h.qty)}}</b><span>{{whereIs(h)}}<i v-if="h.note"> {{h.note}}</i></span></button>
+            <button v-if="placesOf(it).length<it.places.length" class="wt-pb-fix" @click="store.foundAll=it.code">Show all {{it.places.length}} places</button>
           </div>
-          <div v-if="store.searchHits.length>12" class="wt-hit-more">+{{store.searchHits.length-12}} more — refine the search</div>
+          <div v-for="(h,i) in store.found.others" :key="'o'+i" class="wt-found">
+            <div class="wt-found-hd"><div><span class="wt-hit-kind">{{h.kind}}</span> <b>{{h.ref}}</b><span v-if="h.item" class="wt-hit-where">{{h.item}}</span></div>
+              <button v-if="canStory() && ['Serial No','Batch'].includes(h.kind)" class="wt-pb-fix" @click="actions.openStory(h.ref)">Where did it go?</button></div>
+            <button v-if="h.warehouse" class="wt-place" :disabled="!h.floor" @click="actions.goToHit(h)"><b v-if="h.kind==='Batch'">{{fmt(h.qty)}}</b><span>{{whereIs(h)}}</span></button>
+            <div v-else class="wt-found-sum">Not in stock now</div>
+          </div>
+          <div v-if="store.found.more" class="wt-hit-more">Only the first {{store.found.items.length}} items are shown. Type more of the name or code.</div>
+          <div v-if="!store.found.items.length && !store.found.others.length" class="wt-hit-more">Nothing found for “{{store.searchQuery}}”.</div>
         </div>
       </div>
       <div id="wt-search-tag" :class="store.searchQuery?'on':''">
@@ -3739,7 +3777,9 @@ const ListPanel = defineComponent({
     // the colours and the walk belong to their list: they go when it closes
     watch(()=>store.listOpen, (now, was)=>{ if (PANELS[was] && store.glow && store.glow.name===LISTS[was]) actions.setColorBy('Fill'); });
     const dayBack=n=>{ const d=new Date(); d.setDate(d.getDate()-n); return n ? d.toLocaleDateString(undefined, {weekday:'short', day:'numeric', month:'short', year:'numeric'}) : 'Today'; };
-    return {store, actions, LISTS, PANELS, ask: reactive({}), back: ref(0), dayBack, fmt, shortWh, prof, curWs, day:(d)=>new Date(d.replace(' ','T')).toLocaleString(undefined, {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'})};
+    const ask=reactive({});
+    watch(()=>store.panelArgs, a=>{ if (a.code) ask.code=a.code; });
+    return {store, actions, LISTS, PANELS, ask, back: ref(0), dayBack, fmt, shortWh, prof, curWs, day:(d)=>new Date(d.replace(' ','T')).toLocaleString(undefined, {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'})};
   },
   template: `
     <div v-if="store.listOpen" id="wt-list" role="dialog" :aria-label="LISTS[store.listOpen]">

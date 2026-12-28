@@ -280,9 +280,9 @@ def get_losses(warehouse: str):
 		}
 		for r, pace, still in look
 	]
-	may_write_off = frappe.has_permission("Stock Entry", "create") and bool(
-		{"Stock Manager", "System Manager"} & set(frappe.get_roles())
-	)
+	may_write_off = frappe.has_permission("Stock Entry", "create")
+	if not {"Stock Manager", "System Manager"} & set(frappe.get_roles()):
+		may_write_off = False
 	total = 0
 	for key, checks in sorted(missing.items(), key=lambda m: sum(flt(c.value) for c in m[1])):
 		qty, value = (-sum(flt(c[f]) for c in checks) for f in ("difference", "value"))
@@ -323,14 +323,30 @@ def get_losses(warehouse: str):
 	}
 
 
-def _not_written_off(checks):
+def _not_written_off(checks, drafts=True):
+	"""The checks without a Stock Entry; `drafts` counts one that is not submitted yet."""
 	used = {c.stock_entry for c in checks if c.stock_entry}
 	alive = set(
 		frappe.get_all(
-			"Stock Entry", {"name": ["in", list(used) or [""]], "docstatus": ["<", 2]}, pluck="name"
+			"Stock Entry",
+			{"name": ["in", list(used) or [""]], "docstatus": ["in", [0, 1] if drafts else [1]]},
+			pluck="name",
 		)
 	)
 	return [c for c in checks if c.stock_entry not in alive]
+
+
+def still_missing(items):
+	"""{(item, till warehouse): what the checks did not find and ERPNext still counts}, where Losses are on."""
+	from warehouse_management.api.shop import _rules, _settings_of, till_places
+
+	place = till_places({r.warehouse for r in _rules(items)}, "enable_loss_watch")
+	if not place:
+		return {}
+	days = max(cint(s.get("loss_days")) or 90 for s in _settings_of(place).values())
+	checks = [c for c in _found(place, days) if c.item_code in items]
+	open_ = {k: _not_written_off(cs, drafts=False) for k, cs in _missing(checks).items()}
+	return {k: flt(-sum(flt(c.difference) for c in cs), 6) for k, cs in open_.items()}
 
 
 def _open_qty(checks):
